@@ -30,58 +30,37 @@ macOSの「ターミナル」は、文字でアプリを起動・停止するた
 
 ## 3. 漫画メーカーを起動する
 
-### Ollamaを起動する
+初回起動と毎回の起動を分けて行います。
 
-多くの場合はOllamaアプリが自動起動しています。確認は次のコマンドです。
+### 初回起動のみ
+
+ターミナルで次を実行します。
 
 ```bash
-ollama list
+cd "/Users/an/Downloads/漫画メーカー/mannga-"
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+ollama pull qwen2.5:7b
+ollama pull qwen2.5vl:7b
 ```
 
-次のモデルが表示されれば準備完了です。
+### 毎回の起動
 
-- `qwen2.5:7b`
-- `qwen2.5vl:7b`
+プロジェクトフォルダーへ移動して、起動スクリプトを実行します。
 
-表示されない場合は、次を実行します。
+```bash
+cd "/Users/an/Downloads/漫画メーカー/mannga-"
+./start.sh
+```
+
+スクリプトがOllamaの応答を確認し、必要ならOllamaアプリを起動してからバックエンドを立ち上げます。バックエンドの準備ができると、ブラウザーで画面を開きます。起動中はターミナルを閉じず、停止するときは `Control+C` を押してください。
+
+モデルを初めて使う場合は、先に次を実行してダウンロードします。
 
 ```bash
 ollama pull qwen2.5:7b
 ollama pull qwen2.5vl:7b
 ```
-
-### アプリのフォルダーへ移動する
-
-```bash
-cd "/Users/an/Downloads/漫画メーカー/mannga-"
-```
-
-移動できたか確認します。
-
-```bash
-pwd
-```
-
-`/Users/an/Downloads/漫画メーカー/mannga-` と表示されれば正しいフォルダーです。
-
-### Python依存関係をインストールする（初回のみ）
-
-アプリ専用の仮想環境を作り、他のPythonプロジェクトと依存関係を分けます。
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements.txt
-```
-
-はみ出し演出の背景切り抜きモデル（U2Net）は、初回のページ合成時にCPUで読み込まれます。初回のみモデルのダウンロードが発生する場合があります。
-
-### バックエンドを起動する
-
-```bash
-VLM_MODEL=qwen2.5vl:7b OLLAMA_MODEL=qwen2.5:7b .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
-```
-
-起動後はこのターミナルを閉じずに、そのままブラウザを開きます。
 
 ブラウザ画面:
 
@@ -94,6 +73,8 @@ http://127.0.0.1:8000/app/
 ```text
 http://127.0.0.1:8000/api/health
 ```
+
+はみ出し演出の背景切り抜きモデル（U2Net）は初回のページ合成時にCPUで読み込まれ、初回はダウンロードが発生する場合があります。
 
 ## 4. 画像生成をする準備
 

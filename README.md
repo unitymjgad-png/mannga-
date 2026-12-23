@@ -43,22 +43,37 @@ M6 mini（メモリ32GB）上で完全ローカル動作する、1ページ完�
 | [requirements.md](requirements.md) | 要件定義（機能・非機能・画面・データモデル） |
 | [plan.md](plan.md) | 開発計画（フェーズ分け、完了条件、リスク） |
 
-## モックUIの起動
+## アプリの起動
 
-```powershell
-cd frontend
-npm install
-npm run dev
+詳細は [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md) を参照してください。
+
+初回のみ、プロジェクトフォルダーへ移動して依存関係とモデルを準備します。
+
+```bash
+cd "/Users/an/Downloads/漫画メーカー/mannga-"
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+ollama pull qwen2.5:7b
+ollama pull qwen2.5vl:7b
 ```
 
-ブラウザで `http://127.0.0.1:5174/` を開く。専用ポートを固定しているため、他アプリの画面へ誤接続しない。
+初回セットアップ後は、プロジェクトフォルダーで起動スクリプトを実行します。Ollamaが停止中なら起動を試し、バックエンドの準備完了後にブラウザで画面を開きます。
+
+```bash
+cd "/Users/an/Downloads/漫画メーカー/mannga-"
+./start.sh
+```
+
+起動中のターミナルは開いたままにします。停止するときは `Control+C` を押してください。画面は `http://127.0.0.1:8000/app/`、ヘルス確認は次のURLです。
+
+```text
+http://127.0.0.1:8000/api/health
+```
 
 ## Phase 1 バックエンドの起動
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements.txt
-OLLAMA_MODEL=qwen2.5:7b .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+./start.sh
 ```
 
 ヘルス確認:
