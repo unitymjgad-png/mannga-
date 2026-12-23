@@ -300,6 +300,9 @@ class Database:
                 "DELETE FROM evaluations WHERE work_id = ?", (work_id,)
             )
             connection.execute(
+                "DELETE FROM panels WHERE work_id = ?", (work_id,)
+            )
+            connection.execute(
                 "DELETE FROM pages WHERE work_id = ?", (work_id,)
             )
             connection.execute("DELETE FROM jobs WHERE work_id = ?", (work_id,))

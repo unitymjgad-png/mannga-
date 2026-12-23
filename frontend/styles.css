@@ -11,6 +11,32 @@ input, select, textarea { width: 100%; margin-top: 6px; padding: 9px; border: 1p
 button { padding: 10px 14px; border: 0; border-radius: 7px; background: #315f52; color: white; cursor: pointer; }
 button:disabled { opacity: .45; cursor: default; }
 .preview { min-width: 0; }
+.estimate-note { padding: 10px 12px; border-left: 4px solid #d59a3a; background: #fff8e9; font-size: 14px; line-height: 1.5; }
+#progress-panel { margin: 14px 0 20px; }
+#progress-label { margin-bottom: 6px; }
+#job-progress { display: block; width: 100%; height: 18px; accent-color: #315f52; }
+#progress-eta { margin: 6px 0 0; color: #625e58; font-size: 14px; }
+#scenario-editor { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 16px 0; }
+.scenario-card { min-width: 0; padding: 14px; border: 1px solid #d2c7b6; border-radius: 8px; background: #faf8f4; }
+.scenario-card h3, .scenario-card h4 { margin: 0 0 10px; }
+.dialogue-card { margin: 10px 0; padding: 10px; border: 1px solid #e0d8cc; border-radius: 6px; background: white; }
+.secondary-button { background: #6a706d; }
+.history { margin-top: 20px; }
+.history-filters { display: flex; align-items: end; gap: 12px; }
+.history-filters label { flex: 1; }
+#history-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.history-item { padding: 14px; border: 1px solid #d2c7b6; border-radius: 8px; background: #faf8f4; }
+.history-item h3 { margin: 0 0 8px; }
+.history-item p { color: #625e58; font-size: 14px; }
+.history-item button + button { margin-left: 8px; }
 #scenario { max-height: 260px; overflow: auto; background: #f6f4ef; padding: 12px; }
+#panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 16px 0; }
+.panel-card { min-width: 0; padding: 12px; border: 1px solid #d2c7b6; border-radius: 8px; background: #faf8f4; }
+.panel-card h3 { margin: 0 0 10px; font-size: 15px; }
+.panel-thumbnail { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; margin-bottom: 10px; background: white; }
+.panel-thumbnail[hidden] { display: none; }
 #page-image { display: none; width: 100%; max-height: 760px; object-fit: contain; border: 1px solid #ccc; background: white; }
-@media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+@media (max-width: 800px) {
+  .grid { grid-template-columns: 1fr; }
+  .history-filters { align-items: stretch; flex-direction: column; gap: 0; }
+}

@@ -3,3 +3,5 @@ uvicorn==0.34.2
 pydantic==1.10.22
 requests==2.32.3
 Pillow==11.3.0
+numpy==1.26.4
+mediapipe==0.10.21

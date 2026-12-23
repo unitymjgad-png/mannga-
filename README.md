@@ -10,6 +10,29 @@ M6 mini（メモリ32GB）上で完全ローカル動作する、1ページ完�
 - 重いモデルは同時実行せず、順番に載せ替えて実行する（32GB制約）
 - 全部自動で回す。ただし各工程の結果は画面で確認・編集できる
 
+## 現状の完成状況
+
+既存モデルを使った「入力から完成ページまで」の一連の処理と、ローカル保存・学習データ出力の土台は実装済みです。
+
+| 項目 | 状態 | 内容 |
+|---|---|---|
+| 作成・プレビュー画面 | 完了 | シナリオ生成、テンプレート選択、プレースホルダー、完成ページ表示、進捗バーと所要時間目安 |
+| シナリオ生成 | 完了 | Ollama連携、JSONの補正・検証、SQLite保存、再試行ジョブ |
+| コマ割り・後載せ | 完了 | 4-grid・story-vertical・featured、Pillowによる吹き出し・オノマトペ描画 |
+| コマ画像生成 | 完了 | Animaベースモデル、英語プロンプト生成、シード保存。V1キャラクターLoRAは任意 |
+| 再構成ループ | 完了 | Qwen2.5-VL採点、最大3回の再生成・再採点、採点履歴保存 |
+| 作品保存・履歴API | 完了 | SQLiteで作品・ページ・コマ・ジョブ・採点結果を保存 |
+| 学習データ出力 | 完了 | 保存作品から`prompt,completion`形式のCSVを出力・ダウンロード |
+| コマカード表示・シナリオ編集UI | 完了 | 場面・人物・動作・表情・構図・セリフ・吹き出し・オノマトペをカード編集して保存 |
+| 履歴一覧画面 | 完了 | タイトル・あらすじ・ジャンル検索、作品再表示・再編集・削除 |
+| コマ単位再生成UI | 完了 | 各コマのサムネイルと再生成ボタン、生成画像・ページへの反映 |
+| MediaPipe顔検出 | 完了 | 顔位置を検出し、重なりの少ない位置へ吹き出しを配置 |
+| 設定画面 | 未着手 | モデル名、接続先、しきい値、再試行回数 |
+| PNG書き出し・一括バックアップ | 未着手 | 完成ページのダウンロード、バックアップ手順UI |
+| Adaption / LoRA学習 | 未実行 | 学習用データは出力済み。重み学習は未実行 |
+
+次の実装優先順位は、[plan.md](plan.md)の「次の優先実装」と [requirements.md](requirements.md)の画面要件を基準に、設定画面、PNG書き出し・バックアップの順で進めます。
+
 ## 文書案内
 
 | 文書 | 内容 |
@@ -32,8 +55,9 @@ npm run dev
 ## Phase 1 バックエンドの起動
 
 ```bash
-python3 -m pip install --user -r backend/requirements.txt
-OLLAMA_MODEL=qwen2.5:7b python3 -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+OLLAMA_MODEL=qwen2.5:7b .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
 ヘルス確認:
@@ -51,7 +75,7 @@ APIの詳細は [backend/README.md](backend/README.md) を参照。
 
 ## Phase 3 コマ画像生成
 
-AnimaベースモデルとV1 LoRAを使って、シナリオの各コマを実画像生成します。
+Animaベースモデルでシナリオの各コマを実画像生成します。V1 LoRAはメタデータ上「Yumi」のキャラクターLoRAのため、全作品へ無条件適用しません（既定で無効）。生成前にローカルOllamaでコマの描写を英訳し、未設定のキャラクター外見は全コマ共通のデザインとして補います。Anima向けの品質タグ・ネガティブプロンプト・推奨ステップ数とCFGも適用します。LoRAを使う場合はバックエンド起動時に `MANGA_LORA_WEIGHT=0.8` を設定します。
 
 ```text
 POST /api/works/{work_id}/images/generate?seed=2026
@@ -61,7 +85,9 @@ POST /api/works/{work_id}/layout
 
 ## Phase 4 再構成ループ
 
-完成ページをQwen2.5-VLで採点し、基準未達なら最大3回までコマ画像を再生成します。
+完成ページを制作シナリオと照合してQwen2.5-VLで採点します。複数コマ化や絵への文字混入を不合格にし、問題が特定できた場合は該当コマだけ再生成します。問題箇所を特定できない場合は全コマを対象にし、最大3回の試行後は最も点数の高い版へ戻します。
+
+4コマ・featuredテンプレートは、日本漫画の右から左の読み順に合わせて配置します。
 
 ```text
 GET  /api/works/{work_id}/evaluations
@@ -82,7 +108,7 @@ GET  /api/dataset/download
 | 役割 | 実体 | 学習 |
 |---|---|---|
 | シナリオAI（セリフ一体化） | Qwen系LLM（Ollama実行） | Adaptionで学習予定（後回し） |
-| 画像生成AI | Illustrious XL＋作風LoRA（ComfyUI連携） | 作風LoRA（後回し） |
+| 画像生成AI | Anima Base（任意でYumiキャラクターLoRA） | 個別キャラLoRAの汎用利用はしない |
 | コマ割り | ルールベース（テンプレート10〜20種） | なし |
 | 吹き出し・オノマトペ後載せ | Pillow描画＋MediaPipe顔検出＋辞書 | なし |
 | 再構成AI（評価・修正） | Qwen2.5-VL（プロンプト採点） | まずプロンプト |

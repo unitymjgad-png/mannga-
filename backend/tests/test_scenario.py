@@ -27,3 +27,19 @@ def test_clean_and_parse_trailing_comma():
     parsed = clean_and_parse(raw)
 
     assert parsed["title"] == "テスト"
+
+
+def test_clean_and_parse_normalizes_character_expression_lists():
+    raw = json.dumps({
+        "title": "忘れ物",
+        "pages": [{
+            "panels": [{
+                "expression": ["飼い主:困った顔", "猫:無邪気な目"],
+            }],
+        }],
+    }, ensure_ascii=False)
+
+    parsed = clean_and_parse(raw)
+    scenario = Scenario.parse_obj(parsed)
+
+    assert scenario.pages[0].panels[0].expression == "飼い主:困った顔、猫:無邪気な目"

@@ -15,6 +15,12 @@ SCORE_KEYS = [
     "話のつながり",
 ]
 
+READING_ORDER_HINTS = {
+    "4-grid": "右上、左上、右下、左下",
+    "featured": "上段の大コマの後、下段を右から左",
+    "story-vertical": "上から下",
+}
+
 
 def clean_json(raw: str) -> Dict:
     text = raw.strip()
@@ -27,10 +33,25 @@ def clean_json(raw: str) -> Dict:
     return json.loads(text)
 
 
+def panels_to_regenerate(failed_panels: list, panel_count: int) -> list:
+    failed = sorted(
+        {
+            panel_no
+            for panel_no in failed_panels
+            if isinstance(panel_no, int)
+            and not isinstance(panel_no, bool)
+            and 1 <= panel_no <= panel_count
+        }
+    )
+    return failed or list(range(1, panel_count + 1))
+
+
 def evaluate_page(
     image_path: Path,
     ollama_url: str,
     model: str,
+    scenario: Optional[Dict] = None,
+    template_id: str = "",
     timeout: int = 180,
 ) -> Tuple[Optional[Dict], Optional[str]]:
     if not image_path.exists():
@@ -41,11 +62,23 @@ def evaluate_page(
         "この漫画ページを厳密に採点してください。\n"
         "次の5項目をそれぞれ0〜100の整数で採点し、JSONだけを返してください。\n"
         "顔の一貫性、手・体の崩れ、吹き出しの被り、読み順、話のつながり。\n"
-        "さらにdetailに日本語で短く理由を書き、failed_panelsに基準未満のコマ番号配列を書いてください。\n"
+        "各コマは一つの場面を描いた単独イラストでなければなりません。\n"
+        "一つのコマ内に複数の場面・分割画面・コマ枠がある場合、または絵に文字や吹き出しが描き込まれている場合は不合格です。\n"
+        "吹き出しとセリフはアプリが後から合成するため、絵に描き込まれた文字・吹き出しだけを不合格にしてください。\n"
+        "さらにdetailに日本語で短く理由を書き、failed_panelsに品質基準未満または上記条件に違反したコマ番号をすべて書いてください。\n"
+        "failed_panelsの番号はシナリオのpanels配列順で、1から始まります。不合格がなければ空配列にしてください。\n"
         "形式例: "
         '{"顔の一貫性":75,"手・体の崩れ":80,"吹き出しの被り":90,"読み順":95,"話のつながり":70,'
         '"detail":"日本語の理由","failed_panels":[1]}'
     )
+    if scenario:
+        prompt += "\n制作シナリオ: " + json.dumps(scenario, ensure_ascii=False)
+    if template_id in READING_ORDER_HINTS:
+        prompt += (
+            "\nこのページの読み順は"
+            + READING_ORDER_HINTS[template_id]
+            + "です。シナリオ配列の順番に対応させてください。"
+        )
     try:
         response = requests.post(
             ollama_url.rstrip("/") + "/api/generate",
@@ -64,17 +97,26 @@ def evaluate_page(
         scores = {}
         for key in SCORE_KEYS:
             value = parsed.get(key)
-            if not isinstance(value, int):
+            if not isinstance(value, int) or isinstance(value, bool):
                 raise ValueError("{}の採点値が整数ではありません".format(key))
             scores[key] = max(0, min(100, value))
-        failed_panels = parsed.get("failed_panels", [])
+        failed_panels = parsed.get("failed_panels")
         if not isinstance(failed_panels, list):
-            failed_panels = []
-        parsed["failed_panels"] = [
-            int(panel) for panel in failed_panels
-            if isinstance(panel, int) or str(panel).isdigit()
-        ]
-        return {"scores": scores, "detail": str(parsed.get("detail", "")), "failed_panels": parsed["failed_panels"]}, None
+            raise ValueError("failed_panelsが配列ではありません")
+        normalized_failures = []
+        for panel in failed_panels:
+            if isinstance(panel, int) and not isinstance(panel, bool):
+                normalized_failures.append(panel)
+            elif isinstance(panel, str) and panel.isdigit():
+                normalized_failures.append(int(panel))
+            else:
+                raise ValueError("failed_panelsに整数以外が含まれています")
+        parsed["failed_panels"] = normalized_failures
+        return {
+            "scores": scores,
+            "detail": str(parsed.get("detail", "")),
+            "failed_panels": parsed["failed_panels"],
+        }, None
     except requests.RequestException as error:
         return None, "Qwen2.5-VL接続エラー: {}".format(error)
     except (json.JSONDecodeError, ValueError) as error:

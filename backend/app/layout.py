@@ -4,7 +4,14 @@ from typing import Dict, List
 
 from PIL import Image, ImageDraw
 
-from .lettering import PAGE_SIZE, draw_dialogue, draw_sfx, load_font, Tuple
+from .lettering import (
+    PAGE_SIZE,
+    detect_face_boxes,
+    draw_dialogue,
+    draw_sfx,
+    load_font,
+    Tuple,
+)
 
 
 @dataclass(frozen=True)
@@ -17,10 +24,10 @@ class PanelFrame:
 
 TEMPLATES: Dict[str, List[PanelFrame]] = {
     "4-grid": [
-        PanelFrame(40, 40, 540, 730),
         PanelFrame(620, 40, 540, 730),
-        PanelFrame(40, 830, 540, 730),
+        PanelFrame(40, 40, 540, 730),
         PanelFrame(620, 830, 540, 730),
+        PanelFrame(40, 830, 540, 730),
     ],
     "story-vertical": [
         PanelFrame(40, 40, 1120, 500),
@@ -30,9 +37,9 @@ TEMPLATES: Dict[str, List[PanelFrame]] = {
     ],
     "featured": [
         PanelFrame(40, 40, 1120, 850),
-        PanelFrame(40, 930, 350, 630),
-        PanelFrame(430, 930, 350, 630),
         PanelFrame(820, 930, 340, 630),
+        PanelFrame(430, 930, 350, 630),
+        PanelFrame(40, 930, 350, 630),
     ],
 }
 
@@ -138,17 +145,30 @@ def render_generated_page(
         rect = (frame.x, frame.y, frame.x + frame.width, frame.y + frame.height)
         draw.rectangle(rect, fill="#ffffff", outline="#111111", width=5)
         image_path = images_by_number.get(index)
+        face_boxes = []
         if image_path:
-            panel_image = Image.open(image_path).convert("RGB")
+            with Image.open(image_path) as source:
+                panel_image = source.convert("RGB")
+            normalized_faces = detect_face_boxes(panel_image)
             panel_image.thumbnail((frame.width - 10, frame.height - 10), Image.Resampling.LANCZOS)
             paste_x = frame.x + (frame.width - panel_image.width) // 2
             paste_y = frame.y + (frame.height - panel_image.height) // 2
             image.paste(panel_image, (paste_x, paste_y))
+            face_boxes = [
+                (
+                    paste_x + int(left * panel_image.width),
+                    paste_y + int(top * panel_image.height),
+                    paste_x + int(right * panel_image.width),
+                    paste_y + int(bottom * panel_image.height),
+                )
+                for left, top, right, bottom in normalized_faces
+            ]
 
         draw_dialogue(
             draw,
             (frame.x, frame.y, frame.width, frame.height),
             panel.get("dialogue", []),
+            face_boxes,
         )
         draw_sfx(
             draw,

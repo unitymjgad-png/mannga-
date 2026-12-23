@@ -3,15 +3,35 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from backend.app.layout import choose_template, render_placeholder_page
-from backend.app.image_generate import build_panel_prompt
-from backend.app.evaluate import clean_json
+from backend.app import layout
+from backend.app.layout import (
+    choose_template,
+    render_generated_page,
+    render_placeholder_page,
+)
+from backend.app.image_generate import (
+    build_panel_prompt,
+    select_panels,
+    translate_work_for_images,
+)
+from backend.app import evaluate
+from backend.app.evaluate import clean_json, panels_to_regenerate
+from backend.app.lettering import choose_dialogue_position
 
 
 def test_choose_template():
     assert choose_template(4, "") == "4-grid"
     assert choose_template(6, "story-vertical") == "story-vertical"
     assert choose_template(2, "story-vertical") == "story-vertical"
+
+
+def test_comic_templates_follow_right_to_left_reading_order():
+    assert [
+        (frame.x, frame.y) for frame in layout.TEMPLATES["4-grid"]
+    ] == [(620, 40), (40, 40), (620, 830), (40, 830)]
+    assert [
+        (frame.x, frame.y) for frame in layout.TEMPLATES["featured"]
+    ] == [(40, 40), (820, 930), (430, 930), (40, 930)]
 
 
 def test_render_placeholder_page():
@@ -40,17 +60,128 @@ def test_render_placeholder_page():
             assert image.size == (1200, 1600)
 
 
+def test_render_generated_page_uses_face_detection(monkeypatch):
+    detected_images = []
+    monkeypatch.setattr(
+        layout,
+        "detect_face_boxes",
+        lambda image: detected_images.append(image.size) or [(0.1, 0.1, 0.3, 0.3)],
+    )
+    scenario = {
+        "title": "test",
+        "pages": [{"panels": [{"dialogue": [], "sfx": ""}]}],
+    }
+
+    with TemporaryDirectory() as directory:
+        panel_path = Path(directory) / "panel.png"
+        output_path = Path(directory) / "page.png"
+        Image.new("RGB", (128, 128), "white").save(panel_path)
+        render_generated_page(
+            scenario,
+            "",
+            [{"panel_no": 1, "image_path": str(panel_path)}],
+            output_path,
+        )
+
+        assert detected_images == [(128, 128)]
+        assert output_path.exists()
+
+
 def test_build_panel_prompt():
     panel = {
-        "scene": "玄関",
-        "action": "主人公が驚く",
-        "expression": "驚き",
+        "image_description_en": (
+            "A white and gray tabby cat notices a wallet while its adult owner watches."
+        ),
     }
-    prompt = build_panel_prompt(panel, {})
+    prompt = build_panel_prompt(panel)
 
-    assert "Japanese manga comic panel" in prompt
-    assert "玄関" in prompt
-    assert "no text" in prompt
+    assert "masterpiece, best quality" in prompt
+    assert "Japanese manga ink style" in prompt
+    assert "cat notices a wallet" in prompt
+    assert "white and gray tabby cat" in prompt
+    assert "One single scene from one moment" in prompt
+    assert "panel size" not in prompt
+
+
+def test_translate_work_for_images_uses_validated_local_translation(monkeypatch):
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "response": (
+                    '{"cast":[{"name":"飼い主","name_en":"owner",'
+                    '"design":"an adult cat owner"},'
+                    '{"name":"猫","name_en":"cat",'
+                    '"design":"a short-haired house cat"}],"panels":[{'
+                    '"description":"A short-haired house cat finds a wallet while its adult owner watches."}]}'
+                )
+            }
+
+    def fake_post(url, json, timeout):
+        captured.update(json)
+        return Response()
+
+    monkeypatch.setattr("backend.app.image_generate.requests.post", fake_post)
+    work = {
+        "characters_json": [],
+        "scenario_json": {
+            "pages": [{
+                "panels": [{
+                    "characters": ["飼い主", "猫"],
+                    "scene": "リビング",
+                    "action": "猫が財布を見つける",
+                    "expression": "猫が驚く",
+                    "composition": "猫を中央に配置",
+                }]
+            }]
+        },
+    }
+
+    translated = translate_work_for_images(work, "http://localhost:11434", "qwen")
+
+    description = translated["scenario_json"]["pages"][0]["panels"][0][
+        "image_description_en"
+    ]
+    assert "cat (a short-haired house cat)" in description
+    assert "owner (an adult cat owner)" in description
+    assert "猫が財布を見つける" in captured["prompt"]
+    assert work["scenario_json"]["pages"][0]["panels"][0].get(
+        "image_description_en"
+    ) is None
+
+
+def test_select_panels_for_regeneration():
+    panels = [{"scene": "one"}, {"scene": "two"}, {"scene": "three"}]
+
+    assert select_panels(panels, 2) == [(2, panels[1])]
+    assert select_panels(panels, [3, 1, 3]) == [
+        (3, panels[2]),
+        (1, panels[0]),
+    ]
+    assert select_panels(panels) == list(enumerate(panels, start=1))
+
+
+def test_select_panels_rejects_invalid_panel_number():
+    import pytest
+
+    with pytest.raises(ValueError, match="outside the scenario"):
+        select_panels([{"scene": "one"}], 2)
+
+
+def test_dialogue_position_avoids_detected_face():
+    frame = (0, 0, 400, 400)
+    position = choose_dialogue_position(
+        frame,
+        180,
+        100,
+        [(200, 20, 380, 150)],
+    )
+
+    assert position == (20, 20)
 
 
 def test_clean_evaluation_json():
@@ -61,3 +192,49 @@ def test_clean_evaluation_json():
     )
     assert result["顔の一貫性"] == 70
     assert result["failed_panels"] == [3]
+
+
+def test_evaluation_flags_panel_artifacts_and_uses_scenario_context(
+    monkeypatch,
+):
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "response": (
+                    '{"顔の一貫性":75,"手・体の崩れ":80,"吹き出しの被り":90,'
+                    '"読み順":95,"話のつながり":70,"detail":"分割画面",'
+                    '"failed_panels":[2]}'
+                )
+            }
+
+    def fake_post(url, json, timeout):
+        captured.update(json)
+        return Response()
+
+    monkeypatch.setattr(evaluate.requests, "post", fake_post)
+    with TemporaryDirectory() as directory:
+        image_path = Path(directory) / "page.png"
+        image_path.write_bytes(b"test")
+        result, error = evaluate.evaluate_page(
+            image_path,
+            "http://localhost:11434",
+            "vision-model",
+            {"pages": [{"panels": [{"scene": "玄関"}]}]},
+            "4-grid",
+        )
+
+    assert error is None
+    assert result["failed_panels"] == [2]
+    assert "分割画面" in captured["prompt"]
+    assert "制作シナリオ" in captured["prompt"]
+    assert "右上、左上、右下、左下" in captured["prompt"]
+
+
+def test_panels_to_regenerate_prefers_failures_and_falls_back_to_all():
+    assert panels_to_regenerate([3, 1, 3, 8], 4) == [1, 3]
+    assert panels_to_regenerate([], 3) == [1, 2, 3]

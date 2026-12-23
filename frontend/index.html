@@ -43,6 +43,14 @@
       <section class="card preview">
         <h2>プレビュー</h2>
         <div id="status">作品を生成してください</div>
+        <p class="estimate-note">
+          完成までの目安: 約3〜10分（1ページ・4〜6コマの場合。シナリオ約30〜90秒、コマ画像は1枚約30〜90秒、ページ合成は数秒。モデルやPCの状態で変わります）
+        </p>
+        <section id="progress-panel" aria-live="polite">
+          <label id="progress-label" for="job-progress">処理の進捗</label>
+          <progress id="job-progress" max="100" value="0"></progress>
+          <p id="progress-eta">処理を開始すると、残り時間の目安を表示します。</p>
+        </section>
         <label>テンプレート
           <select id="template">
             <option value="">自動</option>
@@ -55,9 +63,41 @@
         <button id="image-button" type="button" disabled>コマ画像を生成</button>
         <button id="evaluate-button" type="button" disabled>再構成を採点</button>
         <button id="dataset-button" type="button">学習データを出力</button>
-        <pre id="scenario"></pre>
+        <section id="scenario-editor" aria-label="シナリオ編集"></section>
+        <button id="save-scenario-button" type="button" disabled>シナリオを保存</button>
+        <section id="panels" aria-label="コマ画像と再生成"></section>
+        <details>
+          <summary>シナリオJSON</summary>
+          <pre id="scenario"></pre>
+        </details>
         <img id="page-image" alt="生成した漫画ページ">
       </section>
+    </section>
+
+    <section class="card history">
+      <h2>作品履歴</h2>
+      <div class="history-filters">
+        <label>タイトル・あらすじで検索
+          <input id="history-search" type="search" placeholder="検索語">
+        </label>
+        <label>ジャンル
+          <select id="history-genre">
+            <option value="">すべて</option>
+            <option>コメディ</option>
+            <option>恋愛</option>
+            <option>冒険</option>
+            <option>日常</option>
+            <option>ホラー</option>
+            <option>SF</option>
+            <option>ファンタジー</option>
+          </select>
+        </label>
+        <label>作成日
+          <input id="history-date" type="date">
+        </label>
+        <button id="refresh-history" type="button">履歴を更新</button>
+      </div>
+      <div id="history-list" aria-live="polite"></div>
     </section>
   </main>
   <script src="/app/app.js"></script>

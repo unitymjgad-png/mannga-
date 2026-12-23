@@ -46,6 +46,7 @@ def draw_dialogue(
     draw: ImageDraw.ImageDraw,
     frame: Tuple[int, int, int, int],
     dialogue: Iterable[dict],
+    face_boxes: Iterable[Tuple[int, int, int, int]] = (),
 ) -> None:
     x, y, width, height = frame
     lines = []
@@ -67,8 +68,12 @@ def draw_dialogue(
 
     block_height = len(wrapped) * 34 + padding * 2
     box_width = max_width
-    box_x = x + width - box_width - 20
-    box_y = y + 20
+    box_x, box_y = choose_dialogue_position(
+        frame,
+        box_width,
+        block_height,
+        face_boxes,
+    )
     draw.rounded_rectangle(
         (box_x, box_y, box_x + box_width, box_y + block_height),
         radius=24,
@@ -83,6 +88,63 @@ def draw_dialogue(
             font=font,
             fill="#111111",
         )
+
+
+def choose_dialogue_position(
+    frame: Tuple[int, int, int, int],
+    box_width: int,
+    box_height: int,
+    face_boxes: Iterable[Tuple[int, int, int, int]],
+) -> Tuple[int, int]:
+    x, y, width, height = frame
+    margin = 20
+    candidates = [
+        (x + width - box_width - margin, y + margin),
+        (x + margin, y + margin),
+        (x + width - box_width - margin, y + height - box_height - margin),
+        (x + margin, y + height - box_height - margin),
+    ]
+    faces = list(face_boxes)
+    if not faces:
+        return candidates[0]
+
+    def overlap_score(position: Tuple[int, int]) -> int:
+        box_x, box_y = position
+        score = 0
+        for face_x1, face_y1, face_x2, face_y2 in faces:
+            overlap_width = max(0, min(box_x + box_width, face_x2) - max(box_x, face_x1))
+            overlap_height = max(0, min(box_y + box_height, face_y2) - max(box_y, face_y1))
+            score += overlap_width * overlap_height
+        return score
+
+    return min(candidates, key=overlap_score)
+
+
+def detect_face_boxes(image: Image.Image) -> list:
+    try:
+        import mediapipe as mp
+        import numpy as np
+    except ImportError as error:
+        raise RuntimeError(
+            "顔検出にはMediaPipeが必要です。backend/requirements.txtの依存関係をインストールしてください。"
+        ) from error
+
+    rgb_image = np.asarray(image.convert("RGB"))
+    with mp.solutions.face_detection.FaceDetection(
+        model_selection=0,
+        min_detection_confidence=0.5,
+    ) as detector:
+        result = detector.process(rgb_image)
+
+    boxes = []
+    for detection in result.detections or []:
+        box = detection.location_data.relative_bounding_box
+        left = max(0.0, box.xmin)
+        top = max(0.0, box.ymin)
+        right = min(1.0, box.xmin + box.width)
+        bottom = min(1.0, box.ymin + box.height)
+        boxes.append((left, top, right, bottom))
+    return boxes
 
 
 def draw_sfx(

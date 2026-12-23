@@ -58,6 +58,7 @@ def build_generation_prompt(prompt: str) -> str:
         "次の入力から4〜6コマの1ページ漫画を作り、JSONだけを返してください。\n"
         "説明文、コードフェンス、前置きは禁止です。\n"
         "各panelはsize, scene, characters, action, expression, composition, dialogue, sfxを持ちます。\n"
+        "expressionは必ず文字列にしてください。複数キャラ分の表情は「飼い主:困った顔、猫:無邪気な目」のように1つの文字列にまとめ、配列にはしないでください。\n"
         "sizeはlarge、medium、smallのいずれかです。\n"
         "dialogueの各要素はspeaker、text、bubbleを持ちます。bubbleはnormal、shout、thought、whisperです。\n"
         "話の流れと読み順を自然にし、結末を含めてください。\n\n"
@@ -83,7 +84,24 @@ def clean_and_parse(raw: str) -> Dict:
         candidate = candidate.strip()
         candidate = re.sub(r",(\s*[}\]])", r"\1", candidate)
         try:
-            return json.loads(candidate)
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                pages = parsed.get("pages", [])
+                for page in (pages if isinstance(pages, list) else []):
+                    if not isinstance(page, dict):
+                        continue
+                    panels = page.get("panels", [])
+                    for panel in (panels if isinstance(panels, list) else []):
+                        if not isinstance(panel, dict):
+                            continue
+                        expression = panel.get("expression")
+                        if isinstance(expression, list) and all(
+                            isinstance(item, str) for item in expression
+                        ):
+                            panel["expression"] = "、".join(
+                                item.strip() for item in expression if item.strip()
+                            )
+            return parsed
         except json.JSONDecodeError as error:
             last_error = error
 
