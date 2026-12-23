@@ -1,21 +1,371 @@
 const API = "";
 let currentWorkId = null;
+let currentScenario = null;
 
 const form = document.querySelector("#create-form");
 const status = document.querySelector("#status");
 const scenario = document.querySelector("#scenario");
 const layoutButton = document.querySelector("#layout-button");
+const downloadButton = document.querySelector("#download-button");
 const imageButton = document.querySelector("#image-button");
 const evaluateButton = document.querySelector("#evaluate-button");
 const datasetButton = document.querySelector("#dataset-button");
 const templateSelect = document.querySelector("#template");
 const pageImage = document.querySelector("#page-image");
+const panelsContainer = document.querySelector("#panels");
+const scenarioEditor = document.querySelector("#scenario-editor");
+const saveScenarioButton = document.querySelector("#save-scenario-button");
+const progressBar = document.querySelector("#job-progress");
+const progressLabel = document.querySelector("#progress-label");
+const progressEta = document.querySelector("#progress-eta");
+const historyList = document.querySelector("#history-list");
+const historySearch = document.querySelector("#history-search");
+const historyGenre = document.querySelector("#history-genre");
+const historyDate = document.querySelector("#history-date");
+let historyWorks = [];
 
-async function pollJob(jobId) {
-  for (let i = 0; i < 120; i += 1) {
+function updateScenarioJson() {
+  scenario.textContent = currentScenario
+    ? JSON.stringify(currentScenario, null, 2)
+    : "";
+}
+
+function appendTextField(parent, name, value, onInput, multiline = false) {
+  const label = document.createElement("label");
+  label.append(document.createTextNode(name));
+  const input = document.createElement(multiline ? "textarea" : "input");
+  input.value = value || "";
+  if (multiline) input.rows = 2;
+  input.addEventListener("input", () => {
+    onInput(input.value);
+    updateScenarioJson();
+  });
+  label.append(input);
+  parent.append(label);
+}
+
+function appendSelectField(parent, name, value, options, onChange) {
+  const label = document.createElement("label");
+  label.append(document.createTextNode(name));
+  const select = document.createElement("select");
+  options.forEach(optionValue => {
+    const option = document.createElement("option");
+    option.value = optionValue;
+    option.textContent = optionValue;
+    select.append(option);
+  });
+  select.value = options.includes(value) ? value : options[0];
+  select.addEventListener("change", () => {
+    onChange(select.value);
+    updateScenarioJson();
+  });
+  label.append(select);
+  parent.append(label);
+}
+
+function renderScenarioEditor(scenarioData) {
+  currentScenario = scenarioData;
+  scenarioEditor.replaceChildren();
+  const page = currentScenario.pages[0];
+  page.panels.forEach((panel, panelIndex) => {
+    const card = document.createElement("article");
+    card.className = "scenario-card";
+    const title = document.createElement("h3");
+    title.textContent = `コマ ${panelIndex + 1}`;
+    card.append(title);
+
+    if (!["normal", "large"].includes(panel.size)) panel.size = "normal";
+    appendSelectField(card, "コマの大きさ", panel.size || "normal", ["normal", "large"], value => {
+      panel.size = value;
+    });
+
+    appendTextField(card, "場面", panel.scene, value => { panel.scene = value; }, true);
+    appendTextField(card, "登場人物（カンマ区切り）", (panel.characters || []).join(", "), value => {
+      panel.characters = value.split(",").map(name => name.trim()).filter(Boolean);
+    });
+    appendTextField(card, "動作", panel.action, value => { panel.action = value; }, true);
+    appendTextField(card, "表情", panel.expression, value => { panel.expression = value; });
+    const compositions = [
+      "wide_shot",
+      "medium_shot",
+      "close_up_eyes",
+      "low_angle",
+      "high_angle",
+      "action_blur",
+      "over_shoulder",
+      "dutch_angle",
+      "detail",
+    ];
+    if (!compositions.includes(panel.composition)) panel.composition = "medium_shot";
+    appendSelectField(card, "カメラ構図", panel.composition, compositions, value => {
+      panel.composition = value;
+    });
+    if (!["none", "breakout", "bleed"].includes(panel.effect)) panel.effect = "none";
+    appendSelectField(card, "ページ演出", panel.effect || "none", ["none", "breakout", "bleed"], value => {
+      panel.effect = value;
+    });
+
+    const dialogueHeading = document.createElement("h4");
+    dialogueHeading.textContent = "セリフ";
+    card.append(dialogueHeading);
+    panel.dialogue = panel.dialogue || [];
+    const dialogueList = document.createElement("div");
+    dialogueList.className = "dialogue-list";
+    panel.dialogue.forEach((dialogue, dialogueIndex) => {
+      const dialogueCard = document.createElement("div");
+      dialogueCard.className = "dialogue-card";
+      appendTextField(dialogueCard, "話者", dialogue.speaker, value => { dialogue.speaker = value; });
+      appendTextField(dialogueCard, "セリフ", dialogue.text, value => { dialogue.text = value; }, true);
+      const bubbleLabel = document.createElement("label");
+      bubbleLabel.append(document.createTextNode("吹き出し"));
+      const bubbleSelect = document.createElement("select");
+      ["normal", "shout", "thought", "whisper", "monologue"].forEach(bubble => {
+        const option = document.createElement("option");
+        option.value = bubble;
+        option.textContent = bubble;
+        bubbleSelect.append(option);
+      });
+      bubbleSelect.value = dialogue.bubble || "normal";
+      bubbleSelect.addEventListener("change", () => {
+        dialogue.bubble = bubbleSelect.value;
+        updateScenarioJson();
+      });
+      bubbleLabel.append(bubbleSelect);
+      dialogueCard.append(bubbleLabel);
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.className = "secondary-button";
+      removeButton.textContent = "このセリフを削除";
+      removeButton.addEventListener("click", () => {
+        panel.dialogue.splice(dialogueIndex, 1);
+        renderScenarioEditor(currentScenario);
+      });
+      dialogueCard.append(removeButton);
+      dialogueList.append(dialogueCard);
+    });
+    card.append(dialogueList);
+
+    const addDialogueButton = document.createElement("button");
+    addDialogueButton.type = "button";
+    addDialogueButton.className = "secondary-button";
+    addDialogueButton.textContent = "セリフを追加";
+    addDialogueButton.addEventListener("click", () => {
+      panel.dialogue.push({speaker: "", text: "", bubble: "normal"});
+      renderScenarioEditor(currentScenario);
+    });
+    card.append(addDialogueButton);
+    appendTextField(card, "オノマトペ", panel.sfx, value => { panel.sfx = value; });
+    scenarioEditor.append(card);
+  });
+  saveScenarioButton.disabled = false;
+  updateScenarioJson();
+}
+
+function renderHistory() {
+  const query = historySearch.value.trim().toLocaleLowerCase();
+  const genre = historyGenre.value;
+  const date = historyDate.value;
+  const matches = historyWorks.filter(work => {
+    const searchable = `${work.title || ""} ${work.synopsis || ""} ${work.genre || ""}`.toLocaleLowerCase();
+    return (!query || searchable.includes(query))
+      && (!genre || work.genre === genre)
+      && (!date || (work.created_at || "").startsWith(date));
+  });
+  historyList.replaceChildren();
+  if (!matches.length) {
+    const empty = document.createElement("p");
+    empty.textContent = historyWorks.length ? "条件に一致する作品はありません。" : "保存済み作品はありません。";
+    historyList.append(empty);
+    return;
+  }
+
+  matches.forEach(work => {
+    const card = document.createElement("article");
+    card.className = "history-item";
+    const title = document.createElement("h3");
+    title.textContent = work.title || "タイトル未設定";
+    const metadata = document.createElement("p");
+    metadata.textContent = [
+      work.genre || "ジャンル未設定",
+      work.created_at || "",
+      work.status || "",
+    ].filter(Boolean).join(" ・ ");
+    const openButton = document.createElement("button");
+    openButton.type = "button";
+    openButton.textContent = "開く・編集";
+    openButton.addEventListener("click", () => openHistoryWork(work.id));
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "secondary-button";
+    deleteButton.textContent = "削除";
+    deleteButton.addEventListener("click", () => deleteHistoryWork(work));
+    card.append(title, metadata, openButton, deleteButton);
+    historyList.append(card);
+  });
+}
+
+async function refreshHistory() {
+  try {
+    const response = await fetch(`${API}/api/works`);
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    historyWorks = result.works;
+    renderHistory();
+  } catch (error) {
+    historyList.textContent = `履歴の取得に失敗しました: ${error.message}`;
+  }
+}
+
+async function openHistoryWork(workId) {
+  status.textContent = "作品を読み込んでいます";
+  try {
+    const response = await fetch(`${API}/api/works/${workId}`);
+    if (!response.ok) throw new Error(await response.text());
+    const work = await response.json();
+    currentWorkId = work.id;
+    if (!work.scenario_json) {
+      currentScenario = null;
+      scenarioEditor.textContent = "この作品にはシナリオがありません。";
+      scenario.textContent = "";
+      panelsContainer.replaceChildren();
+      saveScenarioButton.disabled = true;
+      layoutButton.disabled = true;
+      downloadButton.disabled = true;
+      imageButton.disabled = true;
+      evaluateButton.disabled = true;
+      pageImage.style.display = "none";
+      status.textContent = "シナリオ未作成の作品です";
+      return;
+    }
+
+    renderScenarioEditor(work.scenario_json);
+    showPanels(work.scenario_json.pages[0].panels);
+    layoutButton.disabled = false;
+    imageButton.disabled = false;
+    evaluateButton.disabled = false;
+    const page = work.pages.find(item => item.page_no === 1);
+    if (page) {
+      templateSelect.value = page.template_id;
+      pageImage.src = `${API}/api/works/${work.id}/pages/1/image?t=${Date.now()}`;
+      pageImage.style.display = "block";
+      downloadButton.disabled = false;
+      pageImage.onerror = () => {
+        pageImage.style.display = "none";
+        downloadButton.disabled = true;
+      };
+    } else {
+      pageImage.style.display = "none";
+      downloadButton.disabled = true;
+    }
+    const evaluationCount = work.evaluations ? work.evaluations.length : 0;
+    status.textContent = `作品を開きました（採点 ${evaluationCount} 回）`;
+  } catch (error) {
+    status.textContent = `作品を開けませんでした: ${error.message}`;
+  }
+}
+
+async function deleteHistoryWork(work) {
+  if (!window.confirm(`「${work.title || "タイトル未設定"}」を削除しますか？`)) return;
+  try {
+    const response = await fetch(`${API}/api/works/${work.id}`, {method: "DELETE"});
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    if (currentWorkId === work.id) {
+      currentWorkId = null;
+      currentScenario = null;
+      scenarioEditor.replaceChildren();
+      panelsContainer.replaceChildren();
+      scenario.textContent = "";
+      saveScenarioButton.disabled = true;
+      layoutButton.disabled = true;
+      downloadButton.disabled = true;
+      imageButton.disabled = true;
+      evaluateButton.disabled = true;
+      pageImage.style.display = "none";
+    }
+    status.textContent = result.cleanup_errors.length
+      ? `作品を削除しました。画像ファイルの整理に注意してください: ${result.cleanup_errors.join(" / ")}`
+      : "作品と関連画像を削除しました";
+    await refreshHistory();
+  } catch (error) {
+    status.textContent = `作品を削除できませんでした: ${error.message}`;
+  }
+}
+
+function formatDuration(seconds) {
+  if (seconds < 60) return `約${Math.max(1, seconds)}秒`;
+  return `約${Math.ceil(seconds / 60)}分`;
+}
+
+function showPanels(panels) {
+  panelsContainer.replaceChildren();
+  panels.forEach((panel, index) => {
+    const panelNo = index + 1;
+    const card = document.createElement("article");
+    card.className = "panel-card";
+    const title = document.createElement("h3");
+    title.textContent = `コマ ${panelNo}: ${panel.scene || "場面未設定"}`;
+    const image = document.createElement("img");
+    image.alt = `コマ ${panelNo} の画像`;
+    image.className = "panel-thumbnail";
+    image.src = `${API}/api/works/${currentWorkId}/panels/${panelNo}/image?t=${Date.now()}`;
+    image.addEventListener("error", () => { image.hidden = true; }, {once: true});
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `コマ ${panelNo} を再生成`;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      status.textContent = `コマ ${panelNo} を再生成しています`;
+      try {
+        const response = await fetch(
+          `${API}/api/works/${currentWorkId}/panels/${panelNo}/generate?seed=2026`,
+          {method: "POST"},
+        );
+        if (!response.ok) throw new Error(await response.text());
+        const result = await response.json();
+        const job = await pollJob(result.job.id, `コマ ${panelNo} の画像生成`, 60);
+        if (job.status === "failed") throw new Error(job.error || "コマ画像の再生成に失敗しました");
+        image.src = `${API}/api/works/${currentWorkId}/panels/${panelNo}/image?t=${Date.now()}`;
+        image.hidden = false;
+        if (pageImage.style.display !== "none") {
+          pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+        }
+        status.textContent = `コマ ${panelNo} の再生成が完了しました`;
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    card.append(title, image, button);
+    panelsContainer.append(card);
+  });
+}
+
+async function pollJob(jobId, label, estimateSeconds) {
+  const startedAt = Date.now();
+  const deadline = startedAt + Math.max(120000, estimateSeconds * 1500 + 120000);
+  while (Date.now() < deadline) {
     const response = await fetch(`${API}/api/jobs/${jobId}`);
+    if (!response.ok) throw new Error(await response.text());
     const job = await response.json();
-    status.textContent = `生成中 ${job.progress}%`;
+    const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
+    progressBar.value = progress;
+    progressLabel.textContent = `${label}: ${progress}%`;
+    if (job.status === "done") {
+      progressBar.value = 100;
+      progressLabel.textContent = `${label}: 完了`;
+      progressEta.textContent = "完了しました。";
+    } else if (job.status === "failed") {
+      progressLabel.textContent = `${label}: 失敗`;
+      progressEta.textContent = "エラーを確認してください。";
+    } else {
+      const remaining = Math.ceil(estimateSeconds * (1 - progress / 100));
+      progressEta.textContent = remaining > 0
+        ? `完了までの目安: ${formatDuration(remaining)}`
+        : "目安時間を過ぎています。処理は続行中です。";
+      status.textContent = `${label}を処理しています`;
+    }
     if (job.status === "done" || job.status === "failed") {
       return job;
     }
@@ -36,6 +386,11 @@ form.addEventListener("submit", async event => {
     synopsis: data.get("synopsis"),
   };
   layoutButton.disabled = true;
+  downloadButton.disabled = true;
+  saveScenarioButton.disabled = true;
+  currentScenario = null;
+  scenarioEditor.replaceChildren();
+  updateScenarioJson();
   pageImage.style.display = "none";
   status.textContent = "ジョブを開始しています";
   try {
@@ -47,24 +402,65 @@ form.addEventListener("submit", async event => {
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
     currentWorkId = result.work.id;
-    const job = await pollJob(result.job.id);
+    const job = await pollJob(result.job.id, "シナリオ生成", 60);
     if (job.status === "failed") throw new Error(job.error || "シナリオ生成に失敗しました");
     const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
     const work = await workResponse.json();
-    scenario.textContent = JSON.stringify(work.scenario_json, null, 2);
+    renderScenarioEditor(work.scenario_json);
+    showPanels(work.scenario_json.pages[0].panels);
     status.textContent = "シナリオ生成完了";
     layoutButton.disabled = false;
     imageButton.disabled = false;
     evaluateButton.disabled = false;
+    await refreshHistory();
   } catch (error) {
     status.textContent = error.message;
+  }
+});
+
+saveScenarioButton.addEventListener("click", async () => {
+  if (!currentWorkId || !currentScenario) return;
+  saveScenarioButton.disabled = true;
+  status.textContent = "シナリオを保存しています";
+  try {
+    const response = await fetch(`${API}/api/works/${currentWorkId}/scenario`, {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({scenario: currentScenario}),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const work = await response.json();
+    renderScenarioEditor(work.scenario_json);
+    showPanels(work.scenario_json.pages[0].panels);
+    status.textContent = "シナリオを保存しました";
+    await refreshHistory();
+
+    if (pageImage.style.display !== "none") {
+      const layoutResponse = await fetch(`${API}/api/works/${currentWorkId}/layout`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({template_id: templateSelect.value, page_no: 1}),
+      });
+      if (!layoutResponse.ok) {
+        throw new Error(`シナリオは保存済みですが、ページ再合成に失敗しました: ${await layoutResponse.text()}`);
+      }
+      pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    saveScenarioButton.disabled = false;
   }
 });
 
 layoutButton.addEventListener("click", async () => {
   if (!currentWorkId) return;
   layoutButton.disabled = true;
+  const layoutStartedAt = Date.now();
   status.textContent = "ページを合成しています";
+  progressBar.value = 10;
+  progressLabel.textContent = "ページ合成: 進行中";
+  progressEta.textContent = `完了までの目安: ${formatDuration(5)}`;
   try {
     const response = await fetch(`${API}/api/works/${currentWorkId}/layout`, {
       method: "POST",
@@ -75,12 +471,21 @@ layoutButton.addEventListener("click", async () => {
     const result = await response.json();
     pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
     pageImage.style.display = "block";
+    downloadButton.disabled = false;
+    progressBar.value = 100;
+    progressLabel.textContent = "ページ合成: 完了";
+    progressEta.textContent = `完了しました（${formatDuration(Math.ceil((Date.now() - layoutStartedAt) / 1000))}）`;
     status.textContent = `ページ合成完了: ${result.template_id}`;
   } catch (error) {
     status.textContent = error.message;
   } finally {
     layoutButton.disabled = false;
   }
+});
+
+downloadButton.addEventListener("click", () => {
+  if (!currentWorkId || downloadButton.disabled) return;
+  window.location.href = `${API}/api/works/${currentWorkId}/pages/1/download`;
 });
 
 imageButton.addEventListener("click", async () => {
@@ -94,8 +499,15 @@ imageButton.addEventListener("click", async () => {
     });
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
-    const job = await pollJob(result.job.id);
+    const panelCount = currentScenario.pages[0].panels.length;
+    const job = await pollJob(result.job.id, "コマ画像生成", 30 + panelCount * 60);
     if (job.status === "failed") throw new Error(job.error || "コマ画像生成に失敗しました");
+    const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
+    const work = await workResponse.json();
+    showPanels(work.scenario_json.pages[0].panels);
+    if (pageImage.style.display !== "none") {
+      pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+    }
     status.textContent = "コマ画像生成完了";
   } catch (error) {
     status.textContent = error.message;
@@ -126,7 +538,7 @@ evaluateButton.addEventListener("click", async () => {
     });
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
-    const job = await pollJob(result.job.id);
+    const job = await pollJob(result.job.id, "採点・再構成", 180);
     if (job.status === "failed") throw new Error(job.error || "再構成ループに失敗しました");
     const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
     const work = await workResponse.json();
@@ -153,3 +565,9 @@ datasetButton.addEventListener("click", async () => {
     datasetButton.disabled = false;
   }
 });
+
+historySearch.addEventListener("input", renderHistory);
+historyGenre.addEventListener("change", renderHistory);
+historyDate.addEventListener("change", renderHistory);
+document.querySelector("#refresh-history").addEventListener("click", refreshHistory);
+refreshHistory();

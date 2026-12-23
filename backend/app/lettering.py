@@ -1,20 +1,50 @@
+import math
 from pathlib import Path
-from typing import Iterable, Tuple
+from typing import Iterable, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
 
 PAGE_SIZE = (1200, 1600)
 MARGIN = 40
+NORMAL_VERTICAL_FORMS = {
+    "、": "︑",
+    "。": "︒",
+    "「": "﹁",
+    "」": "﹂",
+    "『": "﹃",
+    "』": "﹄",
+    "（": "︵",
+    "）": "︶",
+}
+ROTATED_VERTICAL_CHARACTERS = {"ー", "〜", "～"}
 
 
-def load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
-    candidates = [
-        "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/Library/Fonts/Arial Unicode.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    ]
+def load_font(
+    size: int,
+    bold: bool = False,
+    serif: bool = False,
+) -> ImageFont.ImageFont:
+    if serif:
+        candidates = [
+            "/System/Library/Fonts/ヒラギノ明朝 ProN W3.ttc",
+            "/System/Library/Fonts/ヒラギノ明朝 ProN W6.ttc",
+            "/System/Library/Fonts/Hiragino Mincho ProN.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+        ]
+    elif bold:
+        candidates = [
+            "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        ]
+    else:
+        candidates = [
+            "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/Library/Fonts/Arial Unicode.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        ]
     for path in candidates:
         if Path(path).exists():
             try:
@@ -42,47 +72,381 @@ def wrap_text(text: str, font: ImageFont.ImageFont, max_width: int) -> list:
     return lines
 
 
+def _draw_vertical_character(
+    draw: ImageDraw.ImageDraw,
+    position: Tuple[int, int],
+    character: str,
+    font: ImageFont.ImageFont,
+    fill: str,
+    stroke_width: int = 0,
+    stroke_fill: Optional[str] = None,
+) -> None:
+    x, y = position
+    target = draw._image
+    if character not in ROTATED_VERTICAL_CHARACTERS:
+        vertical_character = NORMAL_VERTICAL_FORMS.get(character, character)
+        draw.text(
+            (x, y),
+            vertical_character,
+            font=font,
+            fill=fill,
+            stroke_width=stroke_width,
+            stroke_fill=stroke_fill,
+        )
+        return
+
+    glyph_size = max(24, int(getattr(font, "size", 22)) * 3)
+    glyph = Image.new("RGBA", (glyph_size, glyph_size), (0, 0, 0, 0))
+    glyph_draw = ImageDraw.Draw(glyph)
+    bbox = glyph_draw.textbbox((0, 0), character, font=font)
+    glyph_draw.text(
+        (
+            (glyph_size - (bbox[2] - bbox[0])) // 2 - bbox[0],
+            (glyph_size - (bbox[3] - bbox[1])) // 2 - bbox[1],
+        ),
+        character,
+        font=font,
+        fill=fill,
+        stroke_width=stroke_width,
+        stroke_fill=stroke_fill,
+    )
+    rotated = glyph.rotate(90, expand=True)
+    cell = int(getattr(font, "size", 22)) + 8
+    center_x = x + cell // 2
+    center_y = y + cell // 2
+    target.paste(
+        rotated,
+        (center_x - rotated.width // 2, center_y - rotated.height // 2),
+        rotated,
+    )
+
+
+def draw_vertical_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    position: Tuple[int, int],
+    font: ImageFont.ImageFont,
+    fill: str = "#111111",
+    cell_size: Optional[int] = None,
+    tracking: int = 0,
+    stroke_width: int = 0,
+    stroke_fill: Optional[str] = None,
+) -> None:
+    x, y = position
+    cell = cell_size or int(getattr(font, "size", 22)) + 8
+    for index, character in enumerate(text):
+        if character in "\r\n":
+            continue
+        _draw_vertical_character(
+            draw,
+            (x, y + index * (cell + tracking)),
+            character,
+            font,
+            fill,
+            stroke_width,
+            stroke_fill,
+        )
+
+
+def _vertical_columns(text: str, max_rows: int) -> List[str]:
+    characters = [character for character in text if character not in "\r\n"]
+    if not characters:
+        return [""]
+    return [
+        "".join(characters[index:index + max_rows])
+        for index in range(0, len(characters), max_rows)
+    ]
+
+
+def _bubble_box_size(
+    text: str,
+    frame_width: int,
+    frame_height: int,
+    bubble: str,
+) -> Tuple[int, int, int, ImageFont.ImageFont, int]:
+    base_font_size = {
+        "normal": 22,
+        "shout": 33,
+        "thought": 22,
+        "whisper": 19,
+        "monologue": 24,
+    }.get(bubble, 22)
+    tracking = 2 if bubble == "thought" else 0
+    padding = 22 if bubble == "shout" else 16
+    max_width = max(100, int(frame_width * (0.62 if bubble == "shout" else 0.48)))
+    available_height = max(70, frame_height - 24)
+    for font_size in range(base_font_size, 11, -1):
+        font = load_font(
+            font_size,
+            bold=bubble == "shout",
+            serif=bubble in {"thought", "whisper", "monologue"},
+        )
+        cell = font_size + 8
+        max_rows = max(1, (available_height - padding * 2) // (cell + tracking))
+        columns = _vertical_columns(text, max_rows)
+        width = max(font_size + padding * 2, len(columns) * (cell + 4) + padding * 2)
+        height = max(len(column) for column in columns) * (cell + tracking)
+        height += padding * 2
+        if width <= max_width and height <= available_height:
+            return width, height, font_size, font, tracking
+
+    font_size = 12
+    font = load_font(
+        font_size,
+        bold=bubble == "shout",
+        serif=bubble in {"thought", "whisper", "monologue"},
+    )
+    cell = font_size + 8
+    max_rows = max(1, (available_height - padding * 2) // (cell + tracking))
+    columns = _vertical_columns(text, max_rows)
+    width = min(max_width, len(columns) * (cell + 4) + padding * 2)
+    height = min(
+        available_height,
+        max(len(column) for column in columns) * (cell + tracking) + padding * 2,
+    )
+    return width, height, font_size, font, tracking
+
+
+def _draw_shout_burst(
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+) -> None:
+    x0, y0, x1, y1 = box
+    center_x = (x0 + x1) / 2
+    center_y = (y0 + y1) / 2
+    radius_x = (x1 - x0) / 2
+    radius_y = (y1 - y0) / 2
+    points = []
+    spikes = 18
+    for index in range(spikes * 2):
+        angle = -math.pi / 2 + index * math.pi / spikes
+        radius = 1.0 if index % 2 == 0 else 0.82
+        points.append(
+            (
+                center_x + math.cos(angle) * radius_x * radius,
+                center_y + math.sin(angle) * radius_y * radius,
+            )
+        )
+    draw.polygon(points, fill="white", outline="#111111")
+    draw.line(points + [points[0]], fill="#111111", width=3, joint="curve")
+
+
+def _draw_whisper_outline(
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+) -> None:
+    x0, y0, x1, y1 = box
+    draw.ellipse(box, fill="white")
+    for start in range(0, 360, 18):
+        draw.arc(box, start=start, end=start + 9, fill="#333333", width=2)
+
+
+def _draw_thought_cloud(
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+) -> None:
+    x0, y0, x1, y1 = box
+    width = x1 - x0
+    height = y1 - y0
+    draw.ellipse(box, fill="white")
+    draw.ellipse((x0 + width * 0.12, y0 + 2, x0 + width * 0.45, y0 + height * 0.4), fill="white")
+    draw.ellipse((x0 + width * 0.52, y0 + 2, x0 + width * 0.88, y0 + height * 0.38), fill="white")
+    draw.ellipse(box, outline="#111111", width=3)
+    draw.arc((x0 + width * 0.12, y0 + 2, x0 + width * 0.45, y0 + height * 0.4), 180, 350, fill="#111111", width=2)
+    draw.arc((x0 + width * 0.52, y0 + 2, x0 + width * 0.88, y0 + height * 0.38), 190, 360, fill="#111111", width=2)
+
+
+def _draw_bubble_shape(
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+    bubble: str,
+) -> None:
+    if bubble == "shout":
+        _draw_shout_burst(draw, box)
+    elif bubble == "thought":
+        _draw_thought_cloud(draw, box)
+    elif bubble == "whisper":
+        _draw_whisper_outline(draw, box)
+    elif bubble == "monologue":
+        draw.rectangle(box, fill="white", outline="#111111", width=2)
+    else:
+        draw.ellipse(box, fill="white", outline="#111111", width=3)
+
+
+def _face_target(
+    speaker: str,
+    characters: List[str],
+    face_boxes: List[Tuple[int, int, int, int]],
+    dialogue_index: int,
+) -> Optional[Tuple[int, int, int, int]]:
+    if not face_boxes:
+        return None
+    try:
+        face_index = characters.index(speaker)
+    except ValueError:
+        face_index = dialogue_index
+    return face_boxes[min(face_index, len(face_boxes) - 1)]
+
+
+def _draw_tail(
+    draw: ImageDraw.ImageDraw,
+    box: Tuple[int, int, int, int],
+    face_box: Tuple[int, int, int, int],
+    bubble: str,
+) -> None:
+    if bubble != "normal":
+        return
+    x0, y0, x1, y1 = box
+    face_x = (face_box[0] + face_box[2]) // 2
+    face_y = (face_box[1] + face_box[3]) // 2
+    center_x = (x0 + x1) // 2
+    center_y = (y0 + y1) // 2
+    if abs(face_x - center_x) > abs(face_y - center_y):
+        edge_x = x1 if face_x > center_x else x0
+        tip_x = face_box[0] if face_x > center_x else face_box[2]
+        base_y = min(max(face_y, y0 + 18), y1 - 18)
+        points = [(edge_x, base_y - 10), (edge_x, base_y + 10), (tip_x, face_y)]
+    else:
+        edge_y = y1 if face_y > center_y else y0
+        tip_y = face_box[1] if face_y > center_y else face_box[3]
+        base_x = min(max(face_x, x0 + 18), x1 - 18)
+        points = [(base_x - 10, edge_y), (base_x + 10, edge_y), (face_x, tip_y)]
+    draw.polygon(points, fill="white")
+    draw.line([points[0], points[2], points[1]], fill="#111111", width=2)
+
+
 def draw_dialogue(
     draw: ImageDraw.ImageDraw,
     frame: Tuple[int, int, int, int],
     dialogue: Iterable[dict],
+    face_boxes: Iterable[Tuple[int, int, int, int]] = (),
+    characters: Iterable[str] = (),
 ) -> None:
     x, y, width, height = frame
-    lines = []
-    for item in dialogue:
-        speaker = item.get("speaker", "")
-        text = item.get("text", "")
-        lines.append("{}: {}".format(speaker, text).strip(": "))
+    faces = list(face_boxes)
+    character_names = list(characters)
+    occupied: List[Tuple[int, int, int, int]] = []
 
-    if not lines:
-        return
-
-    font = load_font(24)
-    text = "\n".join(lines)
-    padding = 18
-    max_width = max(180, width // 2)
-    wrapped = []
-    for line in text.split("\n"):
-        wrapped.extend(wrap_text(line, font, max_width - padding * 2) or [""])
-
-    block_height = len(wrapped) * 34 + padding * 2
-    box_width = max_width
-    box_x = x + width - box_width - 20
-    box_y = y + 20
-    draw.rounded_rectangle(
-        (box_x, box_y, box_x + box_width, box_y + block_height),
-        radius=24,
-        fill="white",
-        outline="#222222",
-        width=3,
-    )
-    for index, line in enumerate(wrapped):
-        draw.text(
-            (box_x + padding, box_y + padding + index * 34),
-            line,
-            font=font,
-            fill="#111111",
+    for dialogue_index, item in enumerate(dialogue):
+        text = str(item.get("text", "")).strip()
+        if not text:
+            continue
+        bubble = item.get("bubble", "normal")
+        if bubble not in {"normal", "shout", "thought", "whisper", "monologue"}:
+            bubble = "normal"
+        box_width, box_height, font_size, font, tracking = _bubble_box_size(
+            text,
+            width,
+            height,
+            bubble,
         )
+        padding = 22 if bubble == "shout" else 16
+        box_x, box_y = choose_dialogue_position(
+            frame,
+            box_width,
+            box_height,
+            faces,
+            occupied,
+            bubble == "shout",
+        )
+        box = (box_x, box_y, box_x + box_width, box_y + box_height)
+        if bubble == "monologue":
+            draw.rectangle(box, fill="white", outline="#111111", width=2)
+        else:
+            _draw_bubble_shape(draw, box, bubble)
+            face_box = _face_target(
+                item.get("speaker", ""),
+                character_names,
+                faces,
+                dialogue_index,
+            )
+            if face_box:
+                _draw_tail(draw, box, face_box, bubble)
+
+        columns = _vertical_columns(text, max(1, (box_height - padding * 2) // (font_size + 8 + tracking)))
+        cell = font_size + 8
+        text_x = box_x + box_width - padding - cell
+        for column in columns:
+            text_y = box_y + padding
+            draw_vertical_text(
+                draw,
+                column,
+                (text_x, text_y),
+                font,
+                fill="#111111",
+                cell_size=cell,
+                tracking=tracking,
+                stroke_width=2 if bubble == "shout" else 0,
+                stroke_fill="white" if bubble == "shout" else None,
+            )
+            text_x -= cell + 4
+        occupied.append(box)
+
+
+def choose_dialogue_position(
+    frame: Tuple[int, int, int, int],
+    box_width: int,
+    box_height: int,
+    face_boxes: Iterable[Tuple[int, int, int, int]],
+    occupied_boxes: Iterable[Tuple[int, int, int, int]] = (),
+    allow_overflow: bool = False,
+) -> Tuple[int, int]:
+    x, y, width, height = frame
+    margin = -8 if allow_overflow else 20
+    max_x = x + width - box_width - margin
+    max_y = y + height - box_height - margin
+    candidates = [
+        (max_x, y + margin),
+        (x + margin, y + margin),
+        (max_x, max_y),
+        (x + margin, max_y),
+    ]
+    faces = list(face_boxes)
+    occupied = list(occupied_boxes)
+
+    def overlap_area(
+        position: Tuple[int, int],
+        other: Tuple[int, int, int, int],
+    ) -> int:
+        box_x, box_y = position
+        return max(0, min(box_x + box_width, other[2]) - max(box_x, other[0])) * max(
+            0,
+            min(box_y + box_height, other[3]) - max(box_y, other[1]),
+        )
+
+    def overlap_score(position: Tuple[int, int]) -> int:
+        return sum(overlap_area(position, face) * 2 for face in faces) + sum(
+            overlap_area(position, box) * 3 for box in occupied
+        )
+
+    return min(candidates, key=overlap_score)
+
+
+def detect_face_boxes(image: Image.Image) -> list:
+    try:
+        import mediapipe as mp
+        import numpy as np
+    except ImportError as error:
+        raise RuntimeError(
+            "顔検出にはMediaPipeが必要です。backend/requirements.txtの依存関係をインストールしてください。"
+        ) from error
+
+    rgb_image = np.asarray(image.convert("RGB"))
+    with mp.solutions.face_detection.FaceDetection(
+        model_selection=0,
+        min_detection_confidence=0.5,
+    ) as detector:
+        result = detector.process(rgb_image)
+
+    boxes = []
+    for detection in result.detections or []:
+        box = detection.location_data.relative_bounding_box
+        left = max(0.0, box.xmin)
+        top = max(0.0, box.ymin)
+        right = min(1.0, box.xmin + box.width)
+        bottom = min(1.0, box.ymin + box.height)
+        boxes.append((left, top, right, bottom))
+    return boxes
 
 
 def draw_sfx(
@@ -93,7 +457,7 @@ def draw_sfx(
     if not sfx:
         return
     x, y, width, height = frame
-    font = load_font(46)
+    font = load_font(46, bold=True)
     bbox = draw.textbbox((0, 0), sfx, font=font)
     text_width = bbox[2] - bbox[0]
     text_height = bbox[3] - bbox[1]

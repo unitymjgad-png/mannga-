@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from fastapi.responses import FileResponse
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 import requests
 
 from fastapi import FastAPI, HTTPException
@@ -24,7 +24,7 @@ from .layout import (
     render_generated_page,
     render_placeholder_page,
 )
-from .evaluate import evaluate_page
+from .evaluate import evaluate_page, panels_to_regenerate
 from .dataset import export_adaption_csv
 
 
@@ -166,6 +166,31 @@ def generate_panel_images(work_id: str, seed: int = 2026):
     if not work or not work.get("scenario_json"):
         raise HTTPException(status_code=404, detail="Work or scenario not found")
     job = database.create_job(work_id, "image")
+    _queue_panel_image_generation(work, job, seed)
+    return {"work": work, "job": job}
+
+
+@app.post("/api/works/{work_id}/panels/{panel_no}/generate")
+def regenerate_panel_image(work_id: str, panel_no: int, seed: int = 2026):
+    work = database.get_work(work_id)
+    if not work or not work.get("scenario_json"):
+        raise HTTPException(status_code=404, detail="Work or scenario not found")
+    pages = work["scenario_json"].get("pages", [])
+    panels = pages[0].get("panels", []) if pages else []
+    if panel_no < 1 or panel_no > len(panels):
+        raise HTTPException(status_code=404, detail="Panel not found")
+    job = database.create_job(work_id, "image")
+    _queue_panel_image_generation(work, job, seed, panel_no)
+    return {"work": work, "job": job}
+
+
+def _queue_panel_image_generation(
+    work: dict,
+    job: dict,
+    seed: int,
+    panel_no: Optional[int] = None,
+) -> None:
+    work_id = work["id"]
     script_path = Path(__file__).with_name("image_generate.py")
     python_path = Path("/Users/an/workspace/ComfyUI/.venv/bin/python")
     output_dir = OUTPUT_DIR / "works" / work_id
@@ -182,17 +207,21 @@ def generate_panel_images(work_id: str, seed: int = 2026):
                 json.dump(work, work_file, ensure_ascii=False)
                 work_path = work_file.name
 
+            command = [
+                str(python_path),
+                str(script_path),
+                "--work-json",
+                work_path,
+                "--output-dir",
+                str(output_dir),
+                "--seed",
+                str(seed),
+            ]
+            if panel_no is not None:
+                command.extend(["--panel-no", str(panel_no)])
+
             result = subprocess.run(
-                [
-                    str(python_path),
-                    str(script_path),
-                    "--work-json",
-                    work_path,
-                    "--output-dir",
-                    str(output_dir),
-                    "--seed",
-                    str(seed),
-                ],
+                command,
                 capture_output=True,
                 text=True,
                 timeout=900,
@@ -202,7 +231,8 @@ def generate_panel_images(work_id: str, seed: int = 2026):
                 raise RuntimeError(error[-4000:])
 
             generated = json.loads(result.stdout.strip().splitlines()[-1])
-            for panel in generated:
+            total_panels = 1 if panel_no is not None else len(generated)
+            for completed, panel in enumerate(generated, start=1):
                 database.save_panel(
                     work_id,
                     panel["panel_no"],
@@ -213,7 +243,15 @@ def generate_panel_images(work_id: str, seed: int = 2026):
                 database.update_job(
                     job["id"],
                     "running",
-                    10 + int(panel["panel_no"] * 80 / len(generated)),
+                    10 + int(completed * 80 / total_panels),
+                )
+            page = database.get_page(work_id, 1)
+            if page:
+                render_generated_page(
+                    work["scenario_json"],
+                    page["template_id"],
+                    database.list_panels(work_id),
+                    Path(page["image_path"]),
                 )
             database.update_job(job["id"], "done", 100)
         except Exception as error:
@@ -225,7 +263,6 @@ def generate_panel_images(work_id: str, seed: int = 2026):
                 pass
 
     job_queue.submit(run_generation)
-    return {"work": work, "job": job}
 
 
 @app.get("/api/works/{work_id}/panels/{panel_no}/image")
@@ -270,6 +307,8 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
         database.update_job(job["id"], "running", 5)
         best_evaluation = None
         best_total = -1
+        best_page_snapshot = None
+        best_panel_snapshots = None
 
         for attempt in range(1, max(1, request.max_attempts) + 1):
             database.update_job(
@@ -282,6 +321,8 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 page_image,
                 OLLAMA_URL,
                 vlm_model,
+                work["scenario_json"],
+                page["template_id"],
             )
             if error:
                 database.save_evaluation(
@@ -301,7 +342,13 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 return
 
             scores = result["scores"]
-            passed = all(
+            scenario_panels = work["scenario_json"]["pages"][0]["panels"]
+            failed_panels = [
+                panel_no
+                for panel_no in result["failed_panels"]
+                if 1 <= panel_no <= len(scenario_panels)
+            ]
+            scores_passed = all(
                 scores[key] >= int(request.thresholds.get(key, threshold))
                 for key, threshold in [
                     ("顔の一貫性", 70),
@@ -311,17 +358,28 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     ("話のつながり", 60),
                 ]
             )
+            passed = scores_passed and not failed_panels
+            detail = result["detail"]
+            if failed_panels:
+                detail += " 不合格コマ: {}".format(
+                    "、".join(map(str, failed_panels))
+                )
             evaluation = database.save_evaluation(
                 work_id,
                 attempt,
                 scores,
                 passed,
-                result["detail"],
+                detail,
             )
             total = sum(scores.values())
             if total > best_total:
                 best_total = total
                 best_evaluation = evaluation
+                best_page_snapshot = page_image.read_bytes()
+                best_panel_snapshots = [
+                    (panel, Path(panel["image_path"]).read_bytes())
+                    for panel in database.list_panels(work_id)
+                ]
 
             if passed:
                 database.update_job(job["id"], "done", 100)
@@ -341,17 +399,24 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     work_path = work_file.name
 
                 output_dir = OUTPUT_DIR / "works" / work_id
+                target_panel_numbers = panels_to_regenerate(
+                    failed_panels,
+                    len(scenario_panels),
+                )
+                command = [
+                    str(python_path),
+                    str(script_path),
+                    "--work-json",
+                    work_path,
+                    "--output-dir",
+                    str(output_dir),
+                    "--seed",
+                    str(3000 + attempt * 100),
+                ]
+                for panel_no in target_panel_numbers:
+                    command.extend(["--panel-no", str(panel_no)])
                 repaired = subprocess.run(
-                    [
-                        str(python_path),
-                        str(script_path),
-                        "--work-json",
-                        work_path,
-                        "--output-dir",
-                        str(output_dir),
-                        "--seed",
-                        str(3000 + attempt * 100),
-                    ],
+                    command,
                     capture_output=True,
                     text=True,
                     timeout=900,
@@ -391,6 +456,23 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 except (NameError, FileNotFoundError):
                     pass
 
+        if best_page_snapshot is not None and best_panel_snapshots is not None:
+                for panel, image_bytes in best_panel_snapshots:
+                    Path(panel["image_path"]).write_bytes(image_bytes)
+                    database.save_panel(
+                        work_id,
+                        panel["panel_no"],
+                        panel["prompt"],
+                        panel["seed"],
+                        panel["image_path"],
+                    )
+                page_image.write_bytes(best_page_snapshot)
+                database.save_page(
+                    work_id,
+                    1,
+                    page["template_id"],
+                    str(page_image),
+                )
         database.update_job(
             job["id"],
             "done",
@@ -453,6 +535,21 @@ def get_layout_image(work_id: str, page_no: int):
     return FileResponse(str(image_path), media_type="image/png")
 
 
+@app.get("/api/works/{work_id}/pages/{page_no}/download")
+def download_layout_image(work_id: str, page_no: int):
+    page = database.get_page(work_id, page_no)
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+    image_path = Path(page["image_path"])
+    if not image_path.exists():
+        raise HTTPException(status_code=404, detail="Page image not found")
+    return FileResponse(
+        str(image_path),
+        media_type="image/png",
+        filename="manga-page-{}.png".format(page_no),
+    )
+
+
 @app.put("/api/works/{work_id}/scenario")
 def update_scenario(work_id: str, update: WorkUpdate):
     work = database.get_work(work_id)
@@ -464,9 +561,36 @@ def update_scenario(work_id: str, update: WorkUpdate):
 
 @app.delete("/api/works/{work_id}")
 def delete_work(work_id: str):
+    work = database.get_work(work_id)
+    if not work:
+        raise HTTPException(status_code=404, detail="Work not found")
+    if any(job["status"] in ("queued", "running") for job in database.list_jobs(work_id)):
+        raise HTTPException(status_code=409, detail="Cannot delete a work while a job is active")
+    asset_paths = {
+        row["image_path"]
+        for row in [*database.list_pages(work_id), *database.list_panels(work_id)]
+        if row.get("image_path")
+    }
     if not database.delete_work(work_id):
         raise HTTPException(status_code=404, detail="Work not found")
-    return {"deleted": True}
+
+    cleanup_errors = []
+    output_root = OUTPUT_DIR.resolve()
+    for asset_path in asset_paths:
+        path = Path(asset_path)
+        try:
+            path.resolve().relative_to(output_root)
+        except ValueError:
+            cleanup_errors.append("出力フォルダー外のファイルは保護のため残しました")
+            continue
+        except (OSError, RuntimeError) as error:
+            cleanup_errors.append("{}: {}".format(path.name, error))
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except (OSError, RuntimeError) as error:
+            cleanup_errors.append("{}: {}".format(path.name, error))
+    return {"deleted": True, "cleanup_errors": cleanup_errors}
 
 
 @app.get("/api/jobs/{job_id}")

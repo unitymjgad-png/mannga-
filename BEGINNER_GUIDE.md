@@ -7,11 +7,12 @@
 現在は、次の流れを利用できます。
 
 1. あらすじを入力する
-2. Ollamaが4コマ程度のシナリオを作る
+2. Ollamaが5〜7コマのシナリオを作る
 3. コマ割りテンプレートを選ぶ
-4. AnimaとLoRAでコマの画像を作る
-5. Qwen2.5-VLで完成ページを採点する
-6. 作品をCSV形式の学習データとして出力する
+4. Animaでコマの画像を作る（LoRAは任意）
+5. 縦書きの吹き出しを合成し、完成ページをPNGで保存する
+6. Qwen2.5-VLで完成ページを採点する
+7. 作品をCSV形式の学習データとして出力する
 
 必要な通信先はローカルマシン内です。ブラウザで開く画面だけで操作できます。
 
@@ -63,10 +64,21 @@ pwd
 
 `/Users/an/Downloads/漫画メーカー/mannga-` と表示されれば正しいフォルダーです。
 
+### Python依存関係をインストールする（初回のみ）
+
+アプリ専用の仮想環境を作り、他のPythonプロジェクトと依存関係を分けます。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+```
+
+はみ出し演出の背景切り抜きモデル（U2Net）は、初回のページ合成時にCPUで読み込まれます。初回のみモデルのダウンロードが発生する場合があります。
+
 ### バックエンドを起動する
 
 ```bash
-VLM_MODEL=qwen2.5vl:7b OLLAMA_MODEL=qwen2.5:7b python3 -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+VLM_MODEL=qwen2.5vl:7b OLLAMA_MODEL=qwen2.5:7b .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
 起動後はこのターミナルを閉じずに、そのままブラウザを開きます。
@@ -100,10 +112,10 @@ cd "/Users/an/workspace/ComfyUI"
 http://127.0.0.1:8188
 ```
 
-画像生成では次のモデルを利用しています。
+画像生成では次のモデルを利用しています。V1 LoRAは特定キャラクター「Yumi」用のため、既定では無効です。
 
 - ベースモデル: `/Users/an/workspace/Anima-Base-v1.0-Diffusers`
-- LoRA: `/Users/an/workspace/ComfyUI/models/loras/V1.safetensors`
+- 任意LoRA: `/Users/an/workspace/ComfyUI/models/loras/V1.safetensors`（利用時は `MANGA_LORA_WEIGHT=0.8` を付けてバックエンドを起動）
 
 ## 5. ブラウザで漫画を作る
 
@@ -129,14 +141,17 @@ http://127.0.0.1:8188
 - `4-grid`
 - `story-vertical`
 - `featured`
+- `dynamic-5`
+- `dynamic-6`
+- `dynamic-7`
 
-最初は「自動」または「4-grid」をおすすめします。
+新規シナリオは「自動」で5〜7コマ用の動的テンプレートが選ばれます。旧作品では従来テンプレートも選べます。
 
 ### ④ コマ画像を生成
 
 「コマ画像を生成」を押します。
 
-コマ数が4つなら、約1コマごとに処理されます。完了後、再度「ページを合成」を押すと生成画像付きのページになります。
+コマ数は5〜7つです。完了後、再度「ページを合成」を押すと生成画像付きのページになります。完成ページの下にある「完成ページをPNGでダウンロード」で保存できます。
 
 注意: `M6 mini`でも、コマ画像生成は数分かかる場合があります。
 
@@ -190,7 +205,7 @@ CSVは次の2列です。
 
 ```bash
 cd "/Users/an/Downloads/漫画メーカー/mannga-"
-VLM_MODEL=qwen2.5vl:7b OLLAMA_MODEL=qwen2.5:7b python3 -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+VLM_MODEL=qwen2.5vl:7b OLLAMA_MODEL=qwen2.5:7b .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
 ### Ollamaに接続できない

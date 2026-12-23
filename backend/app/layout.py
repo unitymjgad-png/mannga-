@@ -1,10 +1,18 @@
+import json
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
-from .lettering import PAGE_SIZE, draw_dialogue, draw_sfx, load_font, Tuple
+from .lettering import (
+    PAGE_SIZE,
+    detect_face_boxes,
+    draw_dialogue,
+    draw_sfx,
+    load_font,
+)
 
 
 @dataclass(frozen=True)
@@ -15,12 +23,22 @@ class PanelFrame:
     height: int
 
 
+def _read_dynamic_templates() -> Dict[str, List[PanelFrame]]:
+    template_path = Path(__file__).with_name("layout_templates.json")
+    with template_path.open("r", encoding="utf-8") as template_file:
+        templates = json.load(template_file)
+    return {
+        template_id: [PanelFrame(**frame) for frame in frames]
+        for template_id, frames in templates.items()
+    }
+
+
 TEMPLATES: Dict[str, List[PanelFrame]] = {
     "4-grid": [
-        PanelFrame(40, 40, 540, 730),
         PanelFrame(620, 40, 540, 730),
-        PanelFrame(40, 830, 540, 730),
+        PanelFrame(40, 40, 540, 730),
         PanelFrame(620, 830, 540, 730),
+        PanelFrame(40, 830, 540, 730),
     ],
     "story-vertical": [
         PanelFrame(40, 40, 1120, 500),
@@ -30,23 +48,183 @@ TEMPLATES: Dict[str, List[PanelFrame]] = {
     ],
     "featured": [
         PanelFrame(40, 40, 1120, 850),
-        PanelFrame(40, 930, 350, 630),
-        PanelFrame(430, 930, 350, 630),
         PanelFrame(820, 930, 340, 630),
+        PanelFrame(430, 930, 350, 630),
+        PanelFrame(40, 930, 350, 630),
     ],
+    **_read_dynamic_templates(),
 }
+
+BREAKOUT_SCALE = 1.2
+PAGE_MARGIN = 40
 
 
 def choose_template(panel_count: int, requested: str = "") -> str:
+    if panel_count > 7:
+        raise ValueError("1ページのコマ数は7コマまでです")
     if requested in TEMPLATES:
-        frames = TEMPLATES[requested]
-        if len(frames) >= panel_count:
+        requested_is_dynamic = requested.startswith("dynamic-")
+        requested_count = len(TEMPLATES[requested])
+        if requested_count == panel_count or (
+            not requested_is_dynamic and requested_count >= panel_count
+        ):
             return requested
+    if 5 <= panel_count <= 7:
+        return "dynamic-{}".format(panel_count)
     if panel_count <= 3:
         return "featured"
-    if panel_count == 4:
-        return "4-grid"
-    return "story-vertical"
+    return "4-grid"
+
+
+def _frame_box(frame: PanelFrame) -> Tuple[int, int, int, int]:
+    return (frame.x, frame.y, frame.x + frame.width, frame.y + frame.height)
+
+
+def _is_breakout(panel: Dict) -> bool:
+    return panel.get("effect") == "breakout" or (
+        panel.get("effect") != "bleed" and panel.get("size") == "large"
+    )
+
+
+def _draw_page_title(image: Image.Image, scenario: Dict) -> None:
+    title = str(scenario.get("title", ""))
+    if title:
+        ImageDraw.Draw(image).text(
+            (20, 4),
+            title,
+            font=load_font(34, bold=True),
+            fill="#111111",
+        )
+
+
+def _bleed_box(frame: PanelFrame) -> Tuple[int, int, int, int]:
+    x0 = 0 if frame.x <= PAGE_MARGIN else frame.x
+    y0 = 0 if frame.y <= 64 else frame.y
+    x1 = (
+        PAGE_SIZE[0]
+        if frame.x + frame.width >= PAGE_SIZE[0] - PAGE_MARGIN
+        else frame.x + frame.width
+    )
+    y1 = (
+        PAGE_SIZE[1]
+        if frame.y + frame.height >= PAGE_SIZE[1] - PAGE_MARGIN
+        else frame.y + frame.height
+    )
+    return (x0, y0, x1, y1)
+
+
+def _open_panel_image(path: Path) -> Image.Image:
+    with Image.open(path) as source:
+        return source.convert("RGBA")
+
+
+def _load_background_removal():
+    try:
+        from rembg import new_session, remove
+    except ImportError as error:
+        raise RuntimeError(
+            "はみ出し演出にはrembgが必要です。backend/requirements.txtを再インストールしてください。"
+        ) from error
+    return remove, new_session(model_name="u2net")
+
+
+def _remove_background(
+    image: Image.Image,
+    remove,
+    session,
+) -> Image.Image:
+    result = remove(image, session=session)
+    if isinstance(result, bytes):
+        with Image.open(BytesIO(result)) as cutout:
+            return cutout.convert("RGBA")
+    return result.convert("RGBA")
+
+
+def _fit_image(source: Image.Image, width: int, height: int) -> Image.Image:
+    return ImageOps.contain(
+        source,
+        (max(1, width), max(1, height)),
+        Image.Resampling.LANCZOS,
+    )
+
+
+def _paint_base_panel(
+    image: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    frame: PanelFrame,
+    panel: Dict,
+    panel_image: Optional[Image.Image] = None,
+) -> List[Tuple[int, int, int, int]]:
+    box = _frame_box(frame)
+    effect = panel.get("effect", "none")
+    breakout = _is_breakout(panel)
+    if effect == "bleed":
+        bleed_box = _bleed_box(frame)
+        draw.rectangle(bleed_box, fill="white")
+        if panel_image:
+            fitted = ImageOps.fit(
+                panel_image,
+                (bleed_box[2] - bleed_box[0], bleed_box[3] - bleed_box[1]),
+                method=Image.Resampling.LANCZOS,
+            )
+            image.paste(fitted, (bleed_box[0], bleed_box[1]), fitted)
+        return []
+
+    if breakout:
+        draw.rectangle(box, fill="white")
+    else:
+        draw.rectangle(box, fill="white", outline="#111111", width=5)
+    face_boxes = []
+    if panel_image:
+        fitted = _fit_image(panel_image, frame.width - 10, frame.height - 10)
+        paste_x = frame.x + (frame.width - fitted.width) // 2
+        paste_y = frame.y + (frame.height - fitted.height) // 2
+        image.paste(fitted, (paste_x, paste_y), fitted)
+        if panel_image.mode == "RGBA":
+            normalized_faces = detect_face_boxes(panel_image)
+            face_boxes = [
+                (
+                    paste_x + int(left * fitted.width),
+                    paste_y + int(top * fitted.height),
+                    paste_x + int(right * fitted.width),
+                    paste_y + int(bottom * fitted.height),
+                )
+                for left, top, right, bottom in normalized_faces
+            ]
+    return face_boxes
+
+
+def _draw_placeholder_content(
+    draw: ImageDraw.ImageDraw,
+    frame: PanelFrame,
+    panel: Dict,
+    panel_no: int,
+) -> None:
+    number_font = load_font(30, bold=True)
+    label_font = load_font(22)
+    draw.ellipse(
+        (frame.x + 12, frame.y + 12, frame.x + 58, frame.y + 58),
+        fill="#111111",
+    )
+    draw.text(
+        (frame.x + 25, frame.y + 16),
+        str(panel_no),
+        font=number_font,
+        fill="white",
+    )
+    text = "\n".join(
+        "{}: {}".format(label, panel[key])
+        for label, key in (
+            ("場面", "scene"),
+            ("動作", "action"),
+            ("表情", "expression"),
+        )
+        if panel.get(key)
+    )
+    y = frame.y + 76
+    for line in text.splitlines()[:5]:
+        draw.text((frame.x + 20, y), line, font=label_font, fill="#555555")
+        y += 30
 
 
 def render_placeholder_page(
@@ -57,52 +235,28 @@ def render_placeholder_page(
     panels = scenario["pages"][0]["panels"] if scenario.get("pages") else []
     template_id = choose_template(len(panels), template_id)
     frames = TEMPLATES[template_id]
-
-    image = Image.new("RGB", PAGE_SIZE, "#f7f2e8")
+    image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
+    _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
-    title_font = load_font(42)
-    label_font = load_font(24)
-    draw.text((40, 8), str(scenario.get("title", "")), font=title_font, fill="#111111")
+    dialogue_tasks = []
 
-    for index, panel in enumerate(panels[: len(frames)]):
+    for index, panel in enumerate(panels):
         frame = frames[index]
-        rect = (frame.x, frame.y, frame.x + frame.width, frame.y + frame.height)
-        draw.rectangle(rect, fill="#ffffff", outline="#111111", width=5)
+        box = _bleed_box(frame) if panel.get("effect") == "bleed" else _frame_box(frame)
+        if _is_breakout(panel) or panel.get("effect") == "bleed":
+            draw.rectangle(box, fill="white")
+        else:
+            draw.rectangle(box, fill="white", outline="#111111", width=5)
+        _draw_placeholder_content(draw, frame, panel, index + 1)
+        dialogue_tasks.append((panel, frame, []))
 
-        number_font = load_font(34)
-        draw.ellipse(
-            (frame.x + 16, frame.y + 16, frame.x + 66, frame.y + 66),
-            fill="#111111",
-        )
-        draw.text(
-            (frame.x + 32, frame.y + 21),
-            str(index + 1),
-            font=number_font,
-            fill="white",
-        )
-
-        scene = panel.get("scene", "")
-        action = panel.get("action", "")
-        expression = panel.get("expression", "")
-        text = "\n".join(
-            value
-            for value in (
-                "場面: " + scene if scene else "",
-                "動作: " + action if action else "",
-                "表情: " + expression if expression else "",
-            )
-            if value
-        )
-        lines = text.split("\n")
-        y = frame.y + 90
-        for line in lines[:6]:
-            draw.text((frame.x + 24, y), line, font=label_font, fill="#555555")
-            y += 34
-
+    for panel, frame, face_boxes in dialogue_tasks:
         draw_dialogue(
             draw,
             (frame.x, frame.y, frame.width, frame.height),
             panel.get("dialogue", []),
+            face_boxes,
+            panel.get("characters", []),
         )
         draw_sfx(
             draw,
@@ -111,7 +265,7 @@ def render_placeholder_page(
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(output_path, "PNG")
+    image.convert("RGB").save(output_path, "PNG")
     return str(output_path)
 
 
@@ -124,38 +278,94 @@ def render_generated_page(
     panels = scenario["pages"][0]["panels"] if scenario.get("pages") else []
     template_id = choose_template(len(panels), template_id)
     frames = TEMPLATES[template_id]
-    image = Image.new("RGB", PAGE_SIZE, "#f7f2e8")
+    image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
+    _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
-    draw.text((40, 8), str(scenario.get("title", "")), font=load_font(42), fill="#111111")
-
     images_by_number = {
-        panel["panel_no"]: Path(panel["image_path"])
+        panel["panel_no"]: _open_panel_image(Path(panel["image_path"]))
         for panel in panel_images
         if Path(panel["image_path"]).exists()
     }
-    for index, panel in enumerate(panels[: len(frames)], start=1):
-        frame = frames[index - 1]
-        rect = (frame.x, frame.y, frame.x + frame.width, frame.y + frame.height)
-        draw.rectangle(rect, fill="#ffffff", outline="#111111", width=5)
-        image_path = images_by_number.get(index)
-        if image_path:
-            panel_image = Image.open(image_path).convert("RGB")
-            panel_image.thumbnail((frame.width - 10, frame.height - 10), Image.Resampling.LANCZOS)
-            paste_x = frame.x + (frame.width - panel_image.width) // 2
-            paste_y = frame.y + (frame.height - panel_image.height) // 2
-            image.paste(panel_image, (paste_x, paste_y))
+    needs_cutout = any(
+        index in images_by_number and _is_breakout(panel)
+        for index, panel in enumerate(panels, start=1)
+    )
+    remove = session = None
+    overlays = []
+    dialogue_tasks = []
+    try:
+        if needs_cutout:
+            remove, session = _load_background_removal()
+        for index, panel in enumerate(panels):
+            frame = frames[index]
+            panel_image = images_by_number.get(index + 1)
+            if panel_image and _is_breakout(panel):
+                cutout = _remove_background(panel_image, remove, session)
+                target = _fit_image(cutout, frame.width, frame.height)
+                target = target.resize(
+                    (
+                        max(1, int(target.width * BREAKOUT_SCALE)),
+                        max(1, int(target.height * BREAKOUT_SCALE)),
+                    ),
+                    Image.Resampling.LANCZOS,
+                )
+                overlays.append(
+                    (
+                        target,
+                        (
+                            frame.x + (frame.width - target.width) // 2,
+                            frame.y + (frame.height - target.height) // 2,
+                        ),
+                        True,
+                        None,
+                    )
+                )
+            if panel.get("effect") == "bleed" and panel_image:
+                bleed_box = _bleed_box(frame)
+                overlays.append(
+                    (
+                        panel_image,
+                        bleed_box[:2],
+                        False,
+                        (bleed_box[2] - bleed_box[0], bleed_box[3] - bleed_box[1]),
+                    )
+                )
+                face_boxes = []
+            else:
+                face_boxes = _paint_base_panel(image, draw, frame, panel, panel_image)
+            dialogue_tasks.append((panel, frame, face_boxes))
 
-        draw_dialogue(
-            draw,
-            (frame.x, frame.y, frame.width, frame.height),
-            panel.get("dialogue", []),
-        )
-        draw_sfx(
-            draw,
-            (frame.x, frame.y, frame.width, frame.height),
-            panel.get("sfx", ""),
-        )
+        for overlay, position, has_alpha, target_size in overlays:
+            if has_alpha:
+                image.paste(overlay, position, overlay)
+            else:
+                fitted = ImageOps.fit(
+                    overlay,
+                    target_size,
+                    method=Image.Resampling.LANCZOS,
+                )
+                image.paste(fitted, position, fitted if fitted.mode == "RGBA" else None)
+
+        draw = ImageDraw.Draw(image)
+        for panel, frame, face_boxes in dialogue_tasks:
+            draw_dialogue(
+                draw,
+                (frame.x, frame.y, frame.width, frame.height),
+                panel.get("dialogue", []),
+                face_boxes,
+                panel.get("characters", []),
+            )
+            draw_sfx(
+                draw,
+                (frame.x, frame.y, frame.width, frame.height),
+                panel.get("sfx", ""),
+            )
+    finally:
+        if session is not None:
+            del session
+        for panel_image in images_by_number.values():
+            panel_image.close()
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(output_path, "PNG")
+    image.convert("RGB").save(output_path, "PNG")
     return str(output_path)

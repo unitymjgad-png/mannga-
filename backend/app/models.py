@@ -1,6 +1,6 @@
-from typing import List, Literal, Optional
+from typing import List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 
 
 class CharacterAttributes(BaseModel):
@@ -23,22 +23,67 @@ class ScenarioInput(BaseModel):
 class Dialogue(BaseModel):
     speaker: str = ""
     text: str = ""
-    bubble: Literal["normal", "shout", "thought", "whisper"] = "normal"
+    bubble: Literal["normal", "shout", "thought", "whisper", "monologue"] = "normal"
 
 
 class Panel(BaseModel):
-    size: Literal["large", "medium", "small"] = "medium"
+    size: Literal["normal", "large", "medium", "small"] = "normal"
     scene: str = ""
     characters: List[str] = Field(default_factory=list)
     action: str = ""
     expression: str = ""
-    composition: str = ""
+    composition: Literal[
+        "wide_shot",
+        "medium_shot",
+        "close_up_eyes",
+        "low_angle",
+        "high_angle",
+        "action_blur",
+        "over_shoulder",
+        "dutch_angle",
+        "detail",
+    ] = "medium_shot"
+    effect: Literal["none", "breakout", "bleed"] = "none"
     dialogue: List[Dialogue] = Field(default_factory=list)
     sfx: str = ""
 
+    @validator("composition", pre=True)
+    def normalize_legacy_composition(cls, value):
+        supported = {
+            "wide_shot",
+            "medium_shot",
+            "close_up_eyes",
+            "low_angle",
+            "high_angle",
+            "action_blur",
+            "over_shoulder",
+            "dutch_angle",
+            "detail",
+        }
+        if isinstance(value, str) and value in supported:
+            return value
+        text = str(value or "").lower()
+        if any(word in text for word in ("wide", "全景", "遠景")):
+            return "wide_shot"
+        if any(word in text for word in ("close", "顔", "目", "アップ")):
+            return "close_up_eyes"
+        if any(word in text for word in ("low", "見上", "煽り")):
+            return "low_angle"
+        if any(word in text for word in ("high", "俯瞰", "見下")):
+            return "high_angle"
+        if any(word in text for word in ("action", "blur", "動き", "迫力")):
+            return "action_blur"
+        if any(word in text for word in ("肩越し", "over")):
+            return "over_shoulder"
+        if any(word in text for word in ("傾", "斜め")):
+            return "dutch_angle"
+        if any(word in text for word in ("detail", "部分")):
+            return "detail"
+        return "medium_shot"
+
 
 class Page(BaseModel):
-    panels: List[Panel]
+    panels: List[Panel] = Field(min_items=1, max_items=7)
 
 
 class Scenario(BaseModel):

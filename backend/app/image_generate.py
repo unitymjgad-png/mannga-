@@ -1,20 +1,212 @@
 import argparse
 import json
+import os
+import re
 from pathlib import Path
+from typing import List, Optional, Union
+
+import requests
 
 
-def build_panel_prompt(panel: dict, work: dict) -> str:
+NEGATIVE_PROMPT = (
+    "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, "
+    "text, letters, numbers, watermark, signature, caption, speech bubble, "
+    "extra people, extra animals, duplicate characters, "
+    "comic page, panel borders, gutters, multiple panels, split screen, storyboard, "
+    "collage, tiled image, repeated subjects, duplicate, character sheet, model sheet, "
+    "turnaround, character lineup, multiple poses, same character twice"
+)
+
+CAMERA_COMPOSITIONS = {
+    "wide_shot": "wide establishing shot",
+    "medium_shot": "medium shot",
+    "close_up_eyes": "close-up focused on the eyes",
+    "low_angle": "low-angle camera view",
+    "high_angle": "high-angle camera view",
+    "action_blur": "dynamic action framing with restrained motion blur",
+    "over_shoulder": "over-the-shoulder framing",
+    "dutch_angle": "slightly tilted camera angle",
+    "detail": "close detail shot",
+}
+
+
+def select_panels(
+    panels: list,
+    panel_no: Optional[Union[int, List[int]]] = None,
+) -> list:
+    if panel_no is None:
+        return list(enumerate(panels, start=1))
+    panel_numbers = [panel_no] if isinstance(panel_no, int) else panel_no
+    selected = []
+    for selected_no in panel_numbers:
+        if selected_no < 1 or selected_no > len(panels):
+            raise ValueError("Panel number is outside the scenario")
+        if selected_no not in [panel_no for panel_no, _ in selected]:
+            selected.append((selected_no, panels[selected_no - 1]))
+    return selected
+
+
+def translate_work_for_images(
+    work: dict,
+    ollama_url: Optional[str] = None,
+    model: Optional[str] = None,
+) -> dict:
+    translated_work = json.loads(json.dumps(work, ensure_ascii=False))
+    scenario = translated_work.get("scenario_json", {})
+    pages = scenario.get("pages", [])
+    if not pages or not pages[0].get("panels"):
+        raise ValueError("画像生成用のコマがありません")
+
+    character_sheet = translated_work.get("characters_json") or []
+    if isinstance(character_sheet, str):
+        character_sheet = json.loads(character_sheet)
+    if not isinstance(character_sheet, list):
+        raise ValueError("キャラクター設定の形式が正しくありません")
+
+    cast_names = []
+    for panel in pages[0]["panels"]:
+        for character in panel.get("characters", []):
+            if character not in cast_names:
+                cast_names.append(character)
+
+    source = {
+        "cast_names": cast_names,
+        "character_sheet": character_sheet,
+        "panels": [
+            {
+                "characters": panel.get("characters", []),
+                "scene": panel.get("scene", ""),
+                "action": panel.get("action", ""),
+                "expression": panel.get("expression", ""),
+                "composition": CAMERA_COMPOSITIONS.get(
+                    panel.get("composition", ""),
+                    panel.get("composition", ""),
+                ),
+            }
+            for panel in pages[0]["panels"]
+        ],
+    }
+    prompt = (
+        "Translate the Japanese visual descriptions below into concise, natural English "
+        "for an anime image model. Preserve every named character and action; do not add "
+        "objects, events, people, or animals that are not stated. For each panel, combine "
+        "scene, characters, action, expression, composition, and the matching cast designs "
+        "into one or two clear sentences describing one scene. Treat composition as a "
+        "required camera-framing instruction and preserve its intended angle and shot size. "
+        "Mention every listed "
+        "character once, include their consistent appearance and all specified expressions. "
+        "Do not describe a character sheet, lineup, or multiple poses. Translate character "
+        "attributes faithfully. For "
+        "each cast name, return the exact original name, a clear English role/name, and "
+        "one consistent English visual design containing appearance only (hair, clothes, "
+        "fur, markings, or eye color; never actions, poses, expressions, or personality). "
+        "Use supplied attributes; if none are "
+        "supplied, choose a simple, distinctive design (hair and clothes for people; fur "
+        "pattern for animals) fitting that character and reuse it for every panel. Avoid "
+        "inferring body type, ethnicity, or other sensitive traits. Do not invent extra "
+        "cast members. Return JSON only with this "
+        "exact shape: "
+        '{"cast":[{"name":"original cast name","name_en":"English name or role",'
+        '"design":"consistent English design"}],'
+        '"panels":[{"description":"English visual description"}]}\n'
+        "Input: " + json.dumps(source, ensure_ascii=False)
+    )
+    try:
+        response = requests.post(
+            (ollama_url or os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")).rstrip("/")
+            + "/api/generate",
+            json={
+                "model": model or os.getenv("OLLAMA_MODEL", "qwen2.5:7b"),
+                "prompt": prompt,
+                "stream": False,
+                "format": "json",
+                "keep_alive": "10m",
+                "options": {"temperature": 0},
+            },
+            timeout=120,
+        )
+        response.raise_for_status()
+        body = response.json()
+        if not isinstance(body, dict):
+            raise ValueError("Ollamaの応答形式が正しくありません")
+        translated = json.loads(body.get("response", ""))
+        if not isinstance(translated, dict):
+            raise ValueError("画像描写の英訳結果がオブジェクトではありません")
+    except json.JSONDecodeError as error:
+        raise ValueError("画像描写の英訳結果が正しいJSONではありません: {}".format(error))
+    except requests.RequestException as error:
+        raise RuntimeError("画像描写の英訳でOllamaに接続できません: {}".format(error))
+    except (TypeError, ValueError) as error:
+        raise ValueError("画像描写の英訳結果が正しいJSONではありません: {}".format(error))
+
+    cast_designs = translated.get("cast")
+    panel_descriptions = translated.get("panels")
+    if cast_names and (
+        not isinstance(cast_designs, list)
+        or len(cast_designs) != len(cast_names)
+        or not all(
+            isinstance(item, dict)
+            and item.get("name") == cast_name
+            and isinstance(item.get("name_en"), str)
+            and re.search(r"[A-Za-z]", item["name_en"])
+            and isinstance(item.get("design"), str)
+            and re.search(r"[A-Za-z]", item["design"])
+            and item["design"].strip()
+            for item, cast_name in zip(cast_designs, cast_names)
+        )
+    ):
+        raise ValueError("画像描写の英訳でキャラクター設定が欠落しました")
+    if not cast_names:
+        cast_designs = []
+    if (
+        not isinstance(panel_descriptions, list)
+        or len(panel_descriptions) != len(pages[0]["panels"])
+        or not all(
+            isinstance(item, dict)
+            and isinstance(item.get("description"), str)
+            and re.search(r"[A-Za-z]", item["description"])
+            and item["description"].strip()
+            for item in panel_descriptions
+        )
+    ):
+        raise ValueError("画像描写の英訳でコマ情報が欠落しました")
+
+    cast_by_name = {item["name"]: item for item in cast_designs}
+    for panel, translated_panel in zip(pages[0]["panels"], panel_descriptions):
+        description = translated_panel["description"].strip()
+        for character in panel.get("characters", []):
+            cast_member = cast_by_name.get(character)
+            if not cast_member:
+                continue
+            name_en = cast_member["name_en"].strip()
+            design = cast_member["design"].strip()
+            pattern = re.compile(
+                r"\b(?:the\s+)?{}\b".format(re.escape(name_en)),
+                flags=re.IGNORECASE,
+            )
+            description, replacements = pattern.subn(
+                lambda match: "{} ({})".format(match.group(0), design),
+                description,
+                count=1,
+            )
+            if not replacements:
+                description += " The {} ({}) is also visible.".format(
+                    name_en,
+                    design,
+                )
+        panel["image_description_en"] = description
+    return translated_work
+
+
+def build_panel_prompt(panel: dict) -> str:
+    description = panel.get("image_description_en")
+    if not description:
+        raise ValueError("画像生成前にコマ描写を英訳してください")
     parts = [
-        "A Japanese manga comic panel",
-        "black and white clean line art",
-        "single panel",
-        "detailed background",
-        panel.get("scene", ""),
-        panel.get("action", ""),
-        panel.get("expression", ""),
-        "no text",
-        "no speech bubbles",
-        "no onomatopoeia",
+        "masterpiece, best quality, score_7, safe",
+        "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading",
+        "One single scene from one moment in the story.",
+        description,
     ]
     return ", ".join(value for value in parts if value)
 
@@ -24,6 +216,7 @@ def generate_images_cli():
     parser.add_argument("--work-json", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--panel-no", type=int, action="append")
     args = parser.parse_args()
 
     import torch
@@ -32,36 +225,45 @@ def generate_images_cli():
     with open(args.work_json, "r", encoding="utf-8") as handle:
         work = json.load(handle)
 
+    work = translate_work_for_images(work)
     scenario = work["scenario_json"]
-    panels = scenario["pages"][0]["panels"]
+    panels = select_panels(scenario["pages"][0]["panels"], args.panel_no)
+
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     model_path = "/Users/an/workspace/Anima-Base-v1.0-Diffusers"
     lora_path = "/Users/an/workspace/ComfyUI/models/loras/V1.safetensors"
+    lora_weight = float(os.getenv("MANGA_LORA_WEIGHT", "0"))
+    if not 0.0 <= lora_weight <= 1.0:
+        raise ValueError("MANGA_LORA_WEIGHTは0から1の範囲で指定してください")
+
     pipeline = ModularPipeline.from_pretrained(model_path)
     pipeline.load_components(dtype=torch.bfloat16)
-    pipeline.load_lora_weights(lora_path, adapter_name="yumi")
-    pipeline.set_adapters(["yumi"], adapter_weights=[0.8])
+    if lora_weight > 0:
+        pipeline.load_lora_weights(lora_path, adapter_name="yumi")
+        pipeline.set_adapters(["yumi"], adapter_weights=[lora_weight])
+    pipeline.guider.guidance_scale = 4.5
     pipeline.to("mps")
 
     results = []
-    for index, panel in enumerate(panels, start=1):
-        prompt = build_panel_prompt(panel, work)
-        seed = args.seed + index - 1
+    for panel_no, panel in panels:
+        prompt = build_panel_prompt(panel)
+        seed = args.seed + panel_no - 1
         generator = torch.Generator(device="mps").manual_seed(seed)
         output = pipeline(
             prompt=prompt,
+            negative_prompt=NEGATIVE_PROMPT,
             height=512,
             width=512,
-            num_inference_steps=20,
+            num_inference_steps=35,
             generator=generator,
         )
-        image_path = output_dir / "panel-{}.png".format(index)
+        image_path = output_dir / "panel-{}.png".format(panel_no)
         output.images[0].save(image_path)
         results.append(
             {
-                "panel_no": index,
+                "panel_no": panel_no,
                 "prompt": prompt,
                 "seed": seed,
                 "image_path": str(image_path),
