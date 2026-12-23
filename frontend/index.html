@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ローカル漫画メーカー</title>
+  <link rel="stylesheet" href="/app/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <h1>ローカル漫画メーカー</h1>
+      <p>シナリオ生成からページプレビューまで</p>
+    </header>
+
+    <section class="grid">
+      <form id="create-form" class="card">
+        <h2>作成</h2>
+        <label>ジャンル
+          <select name="genre">
+            <option>コメディ</option>
+            <option>恋愛</option>
+            <option>冒険</option>
+            <option>日常</option>
+            <option>ホラー</option>
+            <option>SF</option>
+            <option>ファンタジー</option>
+          </select>
+        </label>
+        <label>雰囲気<input name="mood" value="ほのぼの"></label>
+        <label>結末
+          <select name="ending">
+            <option>オチあり</option>
+            <option>ハッピー</option>
+            <option>バッド</option>
+            <option>余韻</option>
+          </select>
+        </label>
+        <label>あらすじ<textarea name="synopsis" rows="5" required>猫が飼い主の忘れ物を発見するが、飼い主は猫が盗んだと思う。</textarea></label>
+        <button type="submit">シナリオを生成</button>
+      </form>
+
+      <section class="card preview">
+        <h2>プレビュー</h2>
+        <div id="status">作品を生成してください</div>
+        <label>テンプレート
+          <select id="template">
+            <option value="">自動</option>
+            <option value="4-grid">4-grid</option>
+            <option value="story-vertical">story-vertical</option>
+            <option value="featured">featured</option>
+          </select>
+        </label>
+        <button id="layout-button" type="button" disabled>ページを合成</button>
+        <button id="image-button" type="button" disabled>コマ画像を生成</button>
+        <button id="evaluate-button" type="button" disabled>再構成を採点</button>
+        <button id="dataset-button" type="button">学習データを出力</button>
+        <pre id="scenario"></pre>
+        <img id="page-image" alt="生成した漫画ページ">
+      </section>
+    </section>
+  </main>
+  <script src="/app/app.js"></script>
+</body>
+</html>
