@@ -2,6 +2,7 @@ const API = "";
 let currentWorkId = null;
 let currentScenario = null;
 let currentPanelImages = [];
+let currentPageNo = 1;
 
 const form = document.querySelector("#create-form");
 const status = document.querySelector("#status");
@@ -30,7 +31,18 @@ const historyList = document.querySelector("#history-list");
 const historySearch = document.querySelector("#history-search");
 const historyGenre = document.querySelector("#history-genre");
 const historyDate = document.querySelector("#history-date");
+const pageSelect = document.querySelector("#page-select");
+const pageControl = document.querySelector("#page-control");
 let historyWorks = [];
+
+pageSelect.addEventListener("change", () => {
+  currentPageNo = Number(pageSelect.value) || 1;
+  if (!currentScenario) return;
+  renderScenarioEditor(currentScenario);
+  showPanels(currentScenario.pages[currentPageNo - 1].panels, currentPanelImages);
+  pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
+  pageImage.onerror = () => setCanvasVisible(false);
+});
 
 function updateScenarioJson() {
   scenario.textContent = currentScenario
@@ -57,7 +69,8 @@ function renderScenarioPreview(scenarioData) {
   scenarioTitle.textContent = scenarioData.title || "タイトル未設定";
   scenarioStoryText.textContent =
     scenarioData.story_text || "この作品には、物語文が保存されていません。";
-  const panels = scenarioData.pages[0].panels || [];
+  const page = scenarioData.pages[Math.max(0, currentPageNo - 1)] || scenarioData.pages[0];
+  const panels = page.panels || [];
   panels.forEach((panel, index) => {
     const item = document.createElement("li");
     const draft = panel.draft_dialogue || panel.dialogue || [];
@@ -111,7 +124,18 @@ function appendSelectField(parent, name, value, options, onChange) {
 function renderScenarioEditor(scenarioData) {
   currentScenario = scenarioData;
   scenarioEditor.replaceChildren();
-  const page = currentScenario.pages[0];
+  const pageCount = currentScenario.pages?.length || 1;
+  currentPageNo = Math.min(Math.max(1, currentPageNo), pageCount);
+  pageSelect.replaceChildren();
+  for (let pageNo = 1; pageNo <= pageCount; pageNo++) {
+    const option = document.createElement("option");
+    option.value = String(pageNo);
+    option.textContent = `${pageNo} / ${pageCount}`;
+    pageSelect.append(option);
+  }
+  pageSelect.value = String(currentPageNo);
+  pageControl.hidden = pageCount < 2;
+  const page = currentScenario.pages[currentPageNo - 1];
   page.panels.forEach((panel, panelIndex) => {
     const card = document.createElement("article");
     card.className = "scenario-card";
@@ -350,14 +374,14 @@ async function openHistoryWork(workId) {
     }
 
     renderScenarioEditor(work.scenario_json);
-    showPanels(work.scenario_json.pages[0].panels, currentPanelImages);
+    showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
     layoutButton.disabled = false;
     imageButton.disabled = false;
     evaluateButton.disabled = false;
     const page = work.pages.find(item => item.page_no === 1);
     if (page) {
       templateSelect.value = page.template_id;
-      pageImage.src = `${API}/api/works/${work.id}/pages/1/image?t=${Date.now()}`;
+      pageImage.src = `${API}/api/works/${work.id}/pages/${currentPageNo}/image?t=${Date.now()}`;
       setCanvasVisible(true);
       downloadButton.disabled = false;
       pageImage.onerror = () => {
@@ -416,7 +440,10 @@ function showPanels(panels, generatedPanels = []) {
     generatedPanels.map(panel => panel.panel_no),
   );
   panels.forEach((panel, index) => {
-    const panelNo = index + 1;
+    const offset = currentScenario?.pages
+      ?.slice(0, currentPageNo - 1)
+      .reduce((sum, page) => sum + (page.panels?.length || 0), 0) || 0;
+    const panelNo = offset + index + 1;
     const card = document.createElement("article");
     card.className = "panel-card";
     const title = document.createElement("h3");
@@ -451,8 +478,8 @@ function showPanels(panels, generatedPanels = []) {
         const work = await workResponse.json();
         currentPanelImages = work.panels || [];
         renderScenarioEditor(work.scenario_json);
-        showPanels(work.scenario_json.pages[0].panels, currentPanelImages);
-        pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+        showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
+        pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
         setCanvasVisible(true);
         downloadButton.disabled = false;
         status.textContent = `コマ ${panelNo} の再生成が完了しました`;
@@ -504,10 +531,13 @@ async function pollJob(jobId, label, estimateSeconds) {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const data = new FormData(form);
+  const pageCount = Math.max(1, Math.min(10, Number(data.get("page_count")) || 1));
+  currentPageNo = 1;
   const body = {
     genre: data.get("genre"),
     mood: data.get("mood"),
-    format: "1-page",
+    format: `${pageCount}-page`,
+    page_count: pageCount,
     ending: data.get("ending"),
     characters: [],
     synopsis: data.get("synopsis"),
@@ -537,7 +567,7 @@ form.addEventListener("submit", async event => {
     const work = await workResponse.json();
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
-    showPanels(work.scenario_json.pages[0].panels, currentPanelImages);
+    showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
     status.textContent = "シナリオ生成完了";
     layoutButton.disabled = false;
     imageButton.disabled = false;
@@ -555,7 +585,7 @@ saveScenarioButton.addEventListener("click", async () => {
   try {
     await persistCurrentScenario();
     renderScenarioEditor(currentScenario);
-    showPanels(currentScenario.pages[0].panels, currentPanelImages);
+    showPanels(currentScenario.pages[currentPageNo - 1].panels, currentPanelImages);
     status.textContent = "シナリオを保存しました";
     await refreshHistory();
 
@@ -563,12 +593,12 @@ saveScenarioButton.addEventListener("click", async () => {
       const layoutResponse = await fetch(`${API}/api/works/${currentWorkId}/layout`, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({template_id: templateSelect.value, page_no: 1}),
+        body: JSON.stringify({template_id: templateSelect.value, page_no: currentPageNo}),
       });
       if (!layoutResponse.ok) {
         throw new Error(`シナリオは保存済みですが、ページ再合成に失敗しました: ${await layoutResponse.text()}`);
       }
-      pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+      pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
     }
   } catch (error) {
     status.textContent = error.message;
@@ -590,11 +620,11 @@ layoutButton.addEventListener("click", async () => {
     const response = await fetch(`${API}/api/works/${currentWorkId}/layout`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({template_id: templateSelect.value, page_no: 1}),
+      body: JSON.stringify({template_id: templateSelect.value, page_no: currentPageNo}),
     });
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
-    pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+    pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
     setCanvasVisible(true);
     downloadButton.disabled = false;
     progressBar.value = 100;
@@ -611,7 +641,7 @@ layoutButton.addEventListener("click", async () => {
 
 downloadButton.addEventListener("click", () => {
   if (!currentWorkId || downloadButton.disabled) return;
-  window.location.href = `${API}/api/works/${currentWorkId}/pages/1/download`;
+  window.location.href = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/download`;
 });
 
 imageButton.addEventListener("click", async () => {
@@ -626,7 +656,7 @@ imageButton.addEventListener("click", async () => {
     });
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
-    const panelCount = currentScenario.pages[0].panels.length;
+    const panelCount = currentScenario.pages.reduce((sum, page) => sum + page.panels.length, 0);
     const job = await pollJob(result.job.id, "コマ画像生成・セリフ清書", 30 + panelCount * 80);
     if (job.status === "failed") throw new Error(job.error || "コマ画像生成に失敗しました");
     const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
@@ -634,8 +664,8 @@ imageButton.addEventListener("click", async () => {
     const work = await workResponse.json();
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
-    showPanels(work.scenario_json.pages[0].panels, currentPanelImages);
-    pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+    showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
+    pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
     setCanvasVisible(true);
     downloadButton.disabled = false;
     status.textContent = "コマ画像生成完了";
@@ -663,7 +693,7 @@ rewriteDialogueButton.addEventListener("click", async () => {
     );
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
-    const panelCount = currentScenario.pages[0].panels.length;
+    const panelCount = currentScenario.pages.reduce((sum, page) => sum + page.panels.length, 0);
     const job = await pollJob(result.job.id, "セリフ清書", 30 + panelCount * 20);
     if (job.status === "failed") throw new Error(job.error || "セリフ清書に失敗しました");
     const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
@@ -671,8 +701,8 @@ rewriteDialogueButton.addEventListener("click", async () => {
     const work = await workResponse.json();
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
-    showPanels(work.scenario_json.pages[0].panels, currentPanelImages);
-    pageImage.src = `${API}/api/works/${currentWorkId}/pages/1/image?t=${Date.now()}`;
+    showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
+    pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
     setCanvasVisible(true);
     downloadButton.disabled = false;
     status.textContent = "セリフ清書が完了しました";
@@ -712,7 +742,7 @@ evaluateButton.addEventListener("click", async () => {
     const work = await workResponse.json();
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
-    showPanels(work.scenario_json.pages[0].panels, currentPanelImages);
+    showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
     status.textContent = `再構成完了: ${work.evaluations.length}回`;
   } catch (error) {
     status.textContent = error.message;

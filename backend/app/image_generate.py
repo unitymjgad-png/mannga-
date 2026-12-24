@@ -108,6 +108,7 @@ def translate_work_for_images(
     pages = scenario.get("pages", [])
     if not pages or not pages[0].get("panels"):
         raise ValueError("画像生成用のコマがありません")
+    all_panels = [panel for page in pages for panel in page.get("panels", [])]
 
     character_sheet = translated_work.get("characters_json") or []
     if isinstance(character_sheet, str):
@@ -116,7 +117,10 @@ def translate_work_for_images(
         raise ValueError("キャラクター設定の形式が正しくありません")
 
     cast_names = []
-    for panel in pages[0]["panels"]:
+    all_panels = []
+    for page in pages:
+        all_panels.extend(page.get("panels", []))
+    for panel in all_panels:
         for character in panel.get("characters", []):
             if character not in cast_names:
                 cast_names.append(character)
@@ -137,7 +141,7 @@ def translate_work_for_images(
                     panel.get("composition", ""),
                 ),
             }
-            for panel in pages[0]["panels"]
+            for panel in all_panels
         ],
     }
     prompt = (
@@ -272,7 +276,7 @@ def translate_work_for_images(
     scenario["character_designs"] = cast_designs
     if (
         not isinstance(panel_descriptions, list)
-        or len(panel_descriptions) != len(pages[0]["panels"])
+        or len(panel_descriptions) != len(all_panels)
         or not all(
             isinstance(item, dict)
             and isinstance(item.get("description"), str)
@@ -284,7 +288,7 @@ def translate_work_for_images(
         raise ValueError("画像描写の英訳でコマ情報が欠落しました")
 
     cast_by_name = {item["name"]: item for item in cast_designs}
-    for panel, translated_panel in zip(pages[0]["panels"], panel_descriptions):
+    for panel, translated_panel in zip(all_panels, panel_descriptions):
         description = translated_panel["description"].strip()
         for character in panel.get("characters", []):
             cast_member = cast_by_name.get(character)
@@ -344,7 +348,8 @@ def generate_images_cli():
 
     work = translate_work_for_images(work)
     scenario = work["scenario_json"]
-    panels = select_panels(scenario["pages"][0]["panels"], args.panel_no)
+    all_panels = [panel for page in scenario["pages"] for panel in page.get("panels", [])]
+    panels = select_panels(all_panels, args.panel_no)
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

@@ -87,7 +87,13 @@ def create_scenario(input_data: ScenarioInput):
 
     def run_generation():
         database.update_job(job["id"], "running", 10)
-        story_text, error = generate_story_text(prompt, OLLAMA_URL, OLLAMA_MODEL)
+        page_count = max(1, min(10, input_data.page_count))
+        story_text, error = generate_story_text(
+            prompt,
+            OLLAMA_URL,
+            OLLAMA_MODEL,
+            page_count=page_count,
+        )
         if not error:
             database.update_job(job["id"], "running", 45)
             scenario, error = generate_scenario(
@@ -95,6 +101,7 @@ def create_scenario(input_data: ScenarioInput):
                 OLLAMA_URL,
                 OLLAMA_MODEL,
                 story_text=story_text,
+                page_count=page_count,
             )
         if error:
             database.update_job(job["id"], "failed", 100, error)
@@ -120,10 +127,16 @@ def retry_scenario(work_id: str):
 
     def run_generation():
         database.update_job(job["id"], "running", 10)
+        page_count = 1
+        try:
+            page_count = max(1, min(10, int(str(work.get("format", "1-page")).split("-", 1)[0])))
+        except (TypeError, ValueError):
+            page_count = 1
         story_text, error = generate_story_text(
             work["prompt"],
             OLLAMA_URL,
             OLLAMA_MODEL,
+            page_count=page_count,
         )
         if not error:
             database.update_job(job["id"], "running", 45)
@@ -132,6 +145,7 @@ def retry_scenario(work_id: str):
                 OLLAMA_URL,
                 OLLAMA_MODEL,
                 story_text=story_text,
+                page_count=page_count,
             )
         if error:
             database.update_job(job["id"], "failed", 100, error)
@@ -614,7 +628,21 @@ def create_layout(work_id: str, request: LayoutRequest):
     panels = pages[page_index].get("panels", [])
     template_id = choose_template(len(panels), request.template_id)
     image_path = OUTPUT_DIR / "{}-page-{}.png".format(work_id, request.page_no)
-    panel_images = database.list_panels(work_id)
+    panel_images = list(database.list_panels(work_id))
+    if page_index > 0:
+        offset = sum(
+            len(page.get("panels", []))
+            for page in pages[:page_index]
+        )
+        page_panel_count = len(panels)
+        panel_images = [
+            {
+                **panel,
+                "panel_no": panel["panel_no"] - offset,
+            }
+            for panel in panel_images
+            if offset < panel["panel_no"] <= offset + page_panel_count
+        ]
     if panel_images:
         render_generated_page(page_scenario, template_id, panel_images, image_path)
     else:

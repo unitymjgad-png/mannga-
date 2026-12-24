@@ -57,6 +57,9 @@
             <option>余韻</option>
           </select>
         </label>
+        <label>ページ数
+          <input name="page_count" type="number" min="1" max="10" value="1" required>
+        </label>
         <label>あらすじ
           <textarea name="synopsis" rows="6" required>猫が飼い主の忘れ物を発見するが、飼い主は猫が盗んだと思う。</textarea>
         </label>
@@ -101,6 +104,10 @@
 
     <section class="workspace">
       <div class="workspace-toolbar">
+        <div class="template-control" id="page-control" hidden>
+          <label for="page-select">ページ</label>
+          <select id="page-select" aria-label="表示ページ"></select>
+        </div>
         <div class="template-control">
           <label for="template">レイアウト</label>
           <select id="template">

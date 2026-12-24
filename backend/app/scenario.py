@@ -43,6 +43,7 @@ def build_prompt(input_data: Dict) -> str:
         "ジャンル={genre}\n"
         "雰囲気={mood}\n"
         "形式={format}\n"
+        "ページ数={page_count}\n"
         "結末={ending}\n"
         "キャラ属性:\n{characters}\n"
         "あらすじ={synopsis}\n"
@@ -50,13 +51,14 @@ def build_prompt(input_data: Dict) -> str:
         genre=input_data["genre"],
         mood=input_data.get("mood", ""),
         format=input_data.get("format", "1-page"),
+        page_count=input_data.get("page_count", 1),
         ending=input_data.get("ending", ""),
         characters="\n".join(character_lines) or "なし",
         synopsis=input_data["synopsis"],
     )
 
 
-def build_generation_prompt(prompt: str, story_text: str = "") -> str:
+def build_generation_prompt(prompt: str, story_text: str = "", page_count: int = 1) -> str:
     few_shot = """
 例:
 {"title":"落ちてきた手紙","pages":[{"panels":[
@@ -77,7 +79,8 @@ def build_generation_prompt(prompt: str, story_text: str = "") -> str:
     )
     return (
         "あなたは漫画シナリオライターです。\n"
-        "次の入力から1ページ5〜7コマの漫画を作り、JSONだけを返してください。\n"
+        "次の入力から{page_count}ページの漫画を作り、JSONだけを返してください。\n"
+        "各ページは5〜7コマで、ページ間で物語が自然に続きます。ページをまたぐ起承転結を作り、最後のページで結末をまとめます。\n"
         "説明文、コードフェンス、前置きは禁止です。\n"
         "全panelにsize, effect, composition, scene, characters, action, expression, draft_dialogue, dialogue, dialogue_manual, sfxを必ず含めます。\n"
         "draft_dialogueは絵を描くための仮の意図・要旨を示す短いセリフです。確定稿にせず、dialogueは必ず空配列、dialogue_manualはfalseにします。\n"
@@ -90,6 +93,7 @@ def build_generation_prompt(prompt: str, story_text: str = "") -> str:
         "expressionは必ず文字列にしてください。複数キャラ分の表情は「飼い主:困った顔、猫:無邪気な目」のように1つの文字列にまとめ、配列にはしないでください。\n"
         "dialogueは配列です。各要素はspeaker、text、bubbleを持ち、bubbleはnormal、shout、thought、whisper、monologueです。\n"
         "既存作品の作風を模倣せず、独自の線・構図・演出を作ってください。話の流れと右上から左下への読み順を自然にしてください。\n\n"
+        .format(page_count=page_count)
         + few_shot
         + "\n入力:\n"
         + prompt
@@ -139,11 +143,8 @@ def clean_and_parse(raw: str) -> Dict:
 
 def validate_generated_scenario(data: Dict) -> None:
     pages = data.get("pages")
-    if not isinstance(pages, list) or len(pages) != 1:
-        raise ScenarioGenerationError("1ページのJSONが必要です")
-    panels = pages[0].get("panels") if isinstance(pages[0], dict) else None
-    if not isinstance(panels, list) or not 5 <= len(panels) <= 7:
-        raise ScenarioGenerationError("コマ数は5〜7で指定してください")
+    if not isinstance(pages, list) or not 1 <= len(pages) <= 10:
+        raise ScenarioGenerationError("ページ数は1〜10で指定してください")
 
     required_fields = {
         "size",
@@ -153,52 +154,61 @@ def validate_generated_scenario(data: Dict) -> None:
         "dialogue",
         "dialogue_manual",
     }
-    for index, panel in enumerate(panels):
-        if not isinstance(panel, dict) or not required_fields.issubset(panel):
+    for page_no, page in enumerate(pages, start=1):
+        panels = page.get("panels") if isinstance(page, dict) else None
+        if not isinstance(panels, list) or not 5 <= len(panels) <= 7:
             raise ScenarioGenerationError(
-                "コマ{}にsize、effect、composition、draft_dialogue、dialogue、"
-                "dialogue_manualが必要です".format(index + 1)
+                "{}ページ目のコマ数は5〜7で指定してください".format(page_no)
             )
-        if not isinstance(panel["draft_dialogue"], list):
-            raise ScenarioGenerationError(
-                "コマ{}のdraft_dialogueは配列にしてください".format(index + 1)
-            )
-        if panel["dialogue"] != [] or panel["dialogue_manual"] is not False:
-            raise ScenarioGenerationError(
-                "コマ{}のdialogueは空配列、dialogue_manualはfalseにしてください".format(
-                    index + 1
+        for index, panel in enumerate(panels):
+            if not isinstance(panel, dict) or not required_fields.issubset(panel):
+                missing = sorted(required_fields - set(panel if isinstance(panel, dict) else {}))
+                if {"size", "effect", "composition"} & set(missing):
+                    raise ScenarioGenerationError(
+                        "{}ページ目のコマ{}にsize、effect、compositionが必要です".format(page_no, index + 1)
+                    )
+                if "draft_dialogue" in missing:
+                    raise ScenarioGenerationError(
+                        "{}ページ目のコマ{}にdraft_dialogueが必要です".format(page_no, index + 1)
+                    )
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}に必須項目が不足しています".format(page_no, index + 1)
                 )
-            )
-        if not isinstance(panel["size"], str) or panel["size"] not in {"normal", "large"}:
+            if not isinstance(panel["draft_dialogue"], list):
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}のdraft_dialogueは配列にしてください".format(page_no, index + 1)
+                )
+            if panel["dialogue"] != [] or panel["dialogue_manual"] is not False:
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}のdialogueは空配列、dialogue_manualはfalseにしてください".format(
+                        page_no, index + 1
+                    )
+                )
+            if not isinstance(panel["size"], str) or panel["size"] not in {"normal", "large"}:
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}のsizeはnormalまたはlargeにしてください".format(page_no, index + 1)
+                )
+            if not isinstance(panel["effect"], str) or panel["effect"] not in {"none", "breakout", "bleed"}:
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}のeffectが未対応です".format(page_no, index + 1)
+                )
+            if not isinstance(panel["composition"], str) or panel["composition"] not in COMPOSITIONS:
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}のcompositionが未対応です".format(page_no, index + 1)
+                )
+            if index and panel["composition"] == panels[index - 1].get("composition"):
+                raise ScenarioGenerationError(
+                    "{}ページ目で隣り合うコマのcompositionを変えてください".format(page_no)
+                )
+        climax_indices = [4] if len(panels) == 5 else [4, 5]
+        if not any(
+            panels[index]["size"] == "large"
+            or panels[index]["effect"] == "breakout"
+            for index in climax_indices
+        ):
             raise ScenarioGenerationError(
-                "コマ{}のsizeはnormalまたはlargeにしてください".format(index + 1)
+                "{}ページ目の山場のコマにsize=largeまたはeffect=breakoutが必要です".format(page_no)
             )
-        if not isinstance(panel["effect"], str) or panel["effect"] not in {
-            "none",
-            "breakout",
-            "bleed",
-        }:
-            raise ScenarioGenerationError(
-                "コマ{}のeffectが未対応です".format(index + 1)
-            )
-        if not isinstance(panel["composition"], str) or panel["composition"] not in COMPOSITIONS:
-            raise ScenarioGenerationError(
-                "コマ{}のcompositionが未対応です".format(index + 1)
-            )
-        if index and panel["composition"] == panels[index - 1].get("composition"):
-            raise ScenarioGenerationError(
-                "隣り合うコマでcompositionを変えてください"
-            )
-
-    climax_indices = [4] if len(panels) == 5 else [4, 5]
-    if not any(
-        panels[index]["size"] == "large"
-        or panels[index]["effect"] == "breakout"
-        for index in climax_indices
-    ):
-        raise ScenarioGenerationError(
-            "山場のコマにsize=largeまたはeffect=breakoutが必要です"
-        )
 
 
 def generate_story_text(
@@ -206,17 +216,23 @@ def generate_story_text(
     ollama_url: str,
     model: str,
     timeout: int = 120,
+    page_count: int = 1,
 ) -> Tuple[str, Optional[str]]:
     story_prompt = (
         "あなたは読みやすい短編を書く物語作家です。次の入力から、"
-        "1ページ漫画の元になる短い物語文を日本語で作ってください。\n"
-        "300〜600字程度、3〜5段落を目安にし、起承転結、登場人物の動機、"
+        "{}ページ漫画の元になる短い物語文を日本語で作ってください。\n"
+        "{}字程度、{}〜{}段落を目安にし、起承転結、登場人物の動機、"
         "感情の変化、最後のオチまたは余韻が自然につながる文章にします。\n"
         "コマ番号、カメラ指示、JSON、箇条書きは使わず、人がそのまま読める物語文だけを返してください。"
         "セリフは仮の表現にとどめ、絵を見た後で調整できるようにします。\n\n"
         "入力:\n"
         + prompt
         + "\n物語文:"
+    ).format(
+        page_count,
+        300 if page_count == 1 else min(300 * page_count, 1800),
+        3,
+        5 * page_count,
     )
     try:
         response = requests.post(
@@ -250,8 +266,9 @@ def generate_scenario(
     model: str,
     timeout: int = 120,
     story_text: str = "",
+    page_count: int = 1,
 ) -> Tuple[Dict, Optional[str]]:
-    system_prompt = build_generation_prompt(prompt, story_text)
+    system_prompt = build_generation_prompt(prompt, story_text, page_count)
     payload = {
         "model": model,
         "prompt": system_prompt,
@@ -268,7 +285,9 @@ def generate_scenario(
             payload["prompt"] = (
                 system_prompt
                 + "\n前回の出力はJSONとして無効でした。"
-                + "1ページ5〜7コマ、必須タグ、連続しない構図、山場コマの指定を満たす有効なJSONのみを返してください。"
+                + "{}ページ・各ページ5〜7コマ、必須タグ、連続しない構図を満たす有効なJSONのみを返してください。".format(
+                    page_count
+                )
             )
 
         try:

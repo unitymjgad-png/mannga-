@@ -15,6 +15,7 @@ class ScenarioInput(BaseModel):
     genre: str
     mood: str = ""
     format: str = "1-page"
+    page_count: int = Field(default=1, ge=1, le=10)
     ending: str = ""
     characters: List[CharacterAttributes] = Field(default_factory=list)
     synopsis: str
@@ -96,7 +97,7 @@ class Page(BaseModel):
 
 class Scenario(BaseModel):
     title: str
-    pages: List[Page]
+    pages: List[Page] = Field(min_items=1, max_items=10)
     story_text: str = ""
     character_designs: List[CharacterDesign] = Field(default_factory=list)
 
