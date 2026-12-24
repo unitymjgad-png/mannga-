@@ -56,22 +56,31 @@ def build_prompt(input_data: Dict) -> str:
     )
 
 
-def build_generation_prompt(prompt: str) -> str:
+def build_generation_prompt(prompt: str, story_text: str = "") -> str:
     few_shot = """
 例:
 {"title":"落ちてきた手紙","pages":[{"panels":[
-{"size":"normal","effect":"none","composition":"wide_shot","scene":"駅前","characters":["主人公"],"action":"風で手紙が飛ぶ","expression":"驚く","dialogue":[],"sfx":""},
-{"size":"normal","effect":"none","composition":"close_up_eyes","scene":"駅前","characters":["主人公"],"action":"手紙に気づく","expression":"集中","dialogue":[],"sfx":""},
-{"size":"normal","effect":"none","composition":"over_shoulder","scene":"横断歩道","characters":["主人公"],"action":"走り出す","expression":"決意","dialogue":[],"sfx":"タッ"},
-{"size":"normal","effect":"none","composition":"low_angle","scene":"横断歩道","characters":["主人公"],"action":"手を伸ばす","expression":"真剣","dialogue":[],"sfx":""},
-{"size":"large","effect":"breakout","composition":"action_blur","scene":"横断歩道","characters":["主人公"],"action":"風を切って手紙をつかむ","expression":"集中","dialogue":[],"sfx":"バッ"}
+{"size":"normal","effect":"none","composition":"wide_shot","scene":"駅前","characters":["主人公"],"action":"風で手紙が飛ぶ","expression":"驚く","draft_dialogue":[{"speaker":"主人公","text":"仮セリフ","bubble":"normal"}],"dialogue":[],"dialogue_manual":false,"sfx":""},
+{"size":"normal","effect":"none","composition":"close_up_eyes","scene":"駅前","characters":["主人公"],"action":"手紙に気づく","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":""},
+{"size":"normal","effect":"none","composition":"over_shoulder","scene":"横断歩道","characters":["主人公"],"action":"走り出す","expression":"決意","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"タッ"},
+{"size":"normal","effect":"none","composition":"low_angle","scene":"横断歩道","characters":["主人公"],"action":"手を伸ばす","expression":"真剣","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":""},
+{"size":"large","effect":"breakout","composition":"action_blur","scene":"横断歩道","characters":["主人公"],"action":"風を切って手紙をつかむ","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"バッ"}
 ]}]}
 """
+    story_context = (
+        "\n先に作成した短い物語文:\n"
+        + story_text
+        + "\nこの物語の出来事・動機・感情の変化・結末を保って、"
+        "5〜7コマの漫画に分解してください。物語文にない大きな出来事は追加しません。\n"
+        if story_text
+        else ""
+    )
     return (
         "あなたは漫画シナリオライターです。\n"
         "次の入力から1ページ5〜7コマの漫画を作り、JSONだけを返してください。\n"
         "説明文、コードフェンス、前置きは禁止です。\n"
-        "全panelにsize, effect, composition, scene, characters, action, expression, dialogue, sfxを必ず含めます。\n"
+        "全panelにsize, effect, composition, scene, characters, action, expression, draft_dialogue, dialogue, dialogue_manual, sfxを必ず含めます。\n"
+        "draft_dialogueは絵を描くための仮の意図・要旨を示す短いセリフです。確定稿にせず、dialogueは必ず空配列、dialogue_manualはfalseにします。\n"
         "sizeはnormalまたはlarge、effectはnone、breakout、bleedのいずれかです。\n"
         "compositionはwide_shot, medium_shot, close_up_eyes, low_angle, high_angle, action_blur, over_shoulder, dutch_angle, detailから選び、隣り合うコマで同じ値を使いません。\n"
         "1〜2コマ目は状況提示、3〜4コマ目は会話や緊張の積み上げ、終盤は動作・感情の山場、最後はオチまたは余韻にします。\n"
@@ -84,6 +93,7 @@ def build_generation_prompt(prompt: str) -> str:
         + few_shot
         + "\n入力:\n"
         + prompt
+        + story_context
         + "\n出力:"
     )
 
@@ -135,11 +145,29 @@ def validate_generated_scenario(data: Dict) -> None:
     if not isinstance(panels, list) or not 5 <= len(panels) <= 7:
         raise ScenarioGenerationError("コマ数は5〜7で指定してください")
 
-    required_fields = {"size", "effect", "composition"}
+    required_fields = {
+        "size",
+        "effect",
+        "composition",
+        "draft_dialogue",
+        "dialogue",
+        "dialogue_manual",
+    }
     for index, panel in enumerate(panels):
         if not isinstance(panel, dict) or not required_fields.issubset(panel):
             raise ScenarioGenerationError(
-                "コマ{}にsize、effect、compositionが必要です".format(index + 1)
+                "コマ{}にsize、effect、composition、draft_dialogue、dialogue、"
+                "dialogue_manualが必要です".format(index + 1)
+            )
+        if not isinstance(panel["draft_dialogue"], list):
+            raise ScenarioGenerationError(
+                "コマ{}のdraft_dialogueは配列にしてください".format(index + 1)
+            )
+        if panel["dialogue"] != [] or panel["dialogue_manual"] is not False:
+            raise ScenarioGenerationError(
+                "コマ{}のdialogueは空配列、dialogue_manualはfalseにしてください".format(
+                    index + 1
+                )
             )
         if not isinstance(panel["size"], str) or panel["size"] not in {"normal", "large"}:
             raise ScenarioGenerationError(
@@ -173,19 +201,63 @@ def validate_generated_scenario(data: Dict) -> None:
         )
 
 
+def generate_story_text(
+    prompt: str,
+    ollama_url: str,
+    model: str,
+    timeout: int = 120,
+) -> Tuple[str, Optional[str]]:
+    story_prompt = (
+        "あなたは読みやすい短編を書く物語作家です。次の入力から、"
+        "1ページ漫画の元になる短い物語文を日本語で作ってください。\n"
+        "300〜600字程度、3〜5段落を目安にし、起承転結、登場人物の動機、"
+        "感情の変化、最後のオチまたは余韻が自然につながる文章にします。\n"
+        "コマ番号、カメラ指示、JSON、箇条書きは使わず、人がそのまま読める物語文だけを返してください。"
+        "セリフは仮の表現にとどめ、絵を見た後で調整できるようにします。\n\n"
+        "入力:\n"
+        + prompt
+        + "\n物語文:"
+    )
+    try:
+        response = requests.post(
+            ollama_url.rstrip("/") + "/api/generate",
+            json={
+                "model": model,
+                "prompt": story_prompt,
+                "stream": False,
+                "keep_alive": 0,
+                "options": {"temperature": 0.7},
+            },
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError("Ollamaの応答形式が正しくありません")
+        story_text = data.get("response")
+        if not isinstance(story_text, str) or not story_text.strip():
+            raise ValueError("物語文が空でした")
+        return story_text.strip(), None
+    except requests.RequestException as error:
+        return "", "物語文生成でOllamaに接続できません: {}".format(error)
+    except (TypeError, ValueError) as error:
+        return "", "物語文生成結果が正しくありません: {}".format(error)
+
+
 def generate_scenario(
     prompt: str,
     ollama_url: str,
     model: str,
     timeout: int = 120,
+    story_text: str = "",
 ) -> Tuple[Dict, Optional[str]]:
-    system_prompt = build_generation_prompt(prompt)
+    system_prompt = build_generation_prompt(prompt, story_text)
     payload = {
         "model": model,
         "prompt": system_prompt,
         "stream": False,
         "format": "json",
-        "keep_alive": "10m",
+        "keep_alive": 0,
         "options": {"temperature": 0.7},
     }
 
@@ -210,6 +282,7 @@ def generate_scenario(
             last_raw = data.get("response", "")
             parsed = clean_and_parse(last_raw)
             validate_generated_scenario(parsed)
+            parsed["story_text"] = story_text
             return Scenario.parse_obj(parsed).dict(), None
         except requests.RequestException as error:
             last_error = "Ollama接続エラー: {}".format(error)

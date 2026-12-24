@@ -1,0 +1,141 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+import pytest
+
+from backend.app import dialogue
+from backend.app.dialogue import DialogueRewriteError, rewrite_dialogue
+
+
+def _scenario(manual=False):
+    return {
+        "title": "忘れ物",
+        "pages": [{
+            "panels": [{
+                "scene": "駅前",
+                "characters": ["主人公"],
+                "action": "手紙を拾う",
+                "expression": "驚く",
+                "draft_dialogue": [{
+                    "speaker": "主人公",
+                    "text": "手紙を拾ったことに驚く",
+                    "bubble": "normal",
+                }],
+                "dialogue": [],
+                "dialogue_manual": manual,
+            }],
+        }],
+    }
+
+
+def test_rewrite_uses_panel_image_face_regions_and_unloads_model(monkeypatch):
+    requests = []
+
+    class Response:
+        def __init__(self, content=""):
+            self.content = content
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": self.content}
+
+    def fake_post(url, json, timeout):
+        requests.append(json)
+        if json["prompt"]:
+            return Response(
+                json_module.dumps({
+                    "dialogue": [{
+                        "speaker": "主人公",
+                        "text": "あった！",
+                        "bubble": "normal",
+                    }],
+                }, ensure_ascii=False)
+            )
+        return Response()
+
+    json_module = json
+    monkeypatch.setattr(dialogue.requests, "post", fake_post)
+    monkeypatch.setattr(
+        dialogue,
+        "detect_face_boxes",
+        lambda image: [(0.62, 0.1, 0.92, 0.45)],
+    )
+
+    with TemporaryDirectory() as directory:
+        image_path = Path(directory) / "panel.png"
+        Image.new("RGB", (128, 128), "white").save(image_path)
+        scenario, rewritten, skipped = rewrite_dialogue(
+            _scenario(),
+            [{"panel_no": 1, "image_path": str(image_path)}],
+            "http://localhost:11434",
+            "qwen2.5vl:7b",
+        )
+
+    assert rewritten == [1]
+    assert skipped == []
+    assert scenario["pages"][0]["panels"][0]["dialogue"][0]["text"] == "あった！"
+    assert requests[0]["images"]
+    assert "face_boxes_normalized" in requests[0]["prompt"]
+    assert "candidate_bubble_regions" in requests[0]["prompt"]
+    assert requests[-1]["keep_alive"] == 0
+
+
+def test_rewrite_preserves_manually_locked_dialogue_without_loading_model(monkeypatch):
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("locked dialogue must not call Ollama")
+
+    monkeypatch.setattr(dialogue.requests, "post", fail_if_called)
+    scenario = _scenario(manual=True)
+
+    updated, rewritten, skipped = rewrite_dialogue(
+        scenario,
+        [],
+        "http://localhost:11434",
+        "qwen2.5vl:7b",
+    )
+
+    assert rewritten == []
+    assert skipped == [1]
+    assert updated["pages"][0]["panels"][0]["dialogue_manual"] is True
+
+
+def test_rewrite_rejects_long_dialogue_and_still_unloads_model(monkeypatch):
+    requests = []
+
+    class Response:
+        def __init__(self, content=""):
+            self.content = content
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": self.content}
+
+    def fake_post(url, json, timeout):
+        requests.append(json)
+        if json["prompt"]:
+            return Response(
+                '{"dialogue":[{"speaker":"主人公","text":"これは長すぎるセリフのための検証文字列です","bubble":"normal"}]}'
+            )
+        return Response()
+
+    monkeypatch.setattr(dialogue.requests, "post", fake_post)
+    monkeypatch.setattr(dialogue, "detect_face_boxes", lambda image: [])
+
+    with TemporaryDirectory() as directory:
+        image_path = Path(directory) / "panel.png"
+        Image.new("RGB", (128, 128), "white").save(image_path)
+        with pytest.raises(DialogueRewriteError, match="20文字"):
+            rewrite_dialogue(
+                _scenario(),
+                [{"panel_no": 1, "image_path": str(image_path)}],
+                "http://localhost:11434",
+                "qwen2.5vl:7b",
+            )
+
+    assert requests[-1]["keep_alive"] == 0

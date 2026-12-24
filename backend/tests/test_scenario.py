@@ -6,6 +6,8 @@ from backend.app.models import Scenario
 from backend.app.scenario import (
     ScenarioGenerationError,
     clean_and_parse,
+    generate_scenario,
+    generate_story_text,
     validate_generated_scenario,
 )
 
@@ -70,7 +72,9 @@ def _generated_scenario(panel_count=5):
             "characters": [],
             "action": "動作{}".format(index + 1),
             "expression": "",
+            "draft_dialogue": [],
             "dialogue": [],
+            "dialogue_manual": False,
             "sfx": "",
         }
         for index in range(panel_count)
@@ -98,6 +102,83 @@ def test_generated_scenario_requires_size_effect_and_composition_fields():
     del scenario["pages"][0]["panels"][0]["effect"]
     with pytest.raises(ScenarioGenerationError, match="size、effect、composition"):
         validate_generated_scenario(scenario)
+
+
+def test_generated_scenario_requires_draft_dialogue_and_keeps_final_dialogue_empty():
+    scenario = _generated_scenario()
+    scenario["pages"][0]["panels"][0]["dialogue"] = []
+
+    validate_generated_scenario(scenario)
+    parsed = Scenario.parse_obj(scenario)
+    assert parsed.pages[0].panels[0].draft_dialogue == []
+    assert parsed.pages[0].panels[0].dialogue == []
+
+    del scenario["pages"][0]["panels"][0]["draft_dialogue"]
+    with pytest.raises(ScenarioGenerationError, match="draft_dialogue"):
+        validate_generated_scenario(scenario)
+
+    scenario = _generated_scenario()
+    scenario["pages"][0]["panels"][0]["dialogue"] = [
+        {"speaker": "主人公", "text": "確定稿", "bubble": "normal"}
+    ]
+    with pytest.raises(ScenarioGenerationError, match="空配列"):
+        validate_generated_scenario(scenario)
+
+
+def test_scenario_generation_unloads_ollama_model_after_request(monkeypatch):
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": json.dumps(_generated_scenario(), ensure_ascii=False)}
+
+    def fake_post(url, json, timeout):
+        captured.update(json)
+        return Response()
+
+    monkeypatch.setattr("backend.app.scenario.requests.post", fake_post)
+    generated, error = generate_scenario(
+        "日常漫画",
+        "http://localhost:11434",
+        "qwen2.5:14b",
+        story_text="猫が忘れ物を見つけ、最後に飼い主を助ける物語。",
+    )
+
+    assert error is None
+    assert generated["pages"][0]["panels"][0]["dialogue"] == []
+    assert generated["story_text"] == "猫が忘れ物を見つけ、最後に飼い主を助ける物語。"
+    assert "先に作成した短い物語文" in captured["prompt"]
+    assert captured["keep_alive"] == 0
+
+
+def test_story_text_generation_is_plain_text_and_unloads_model(monkeypatch):
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": "猫は手紙を見つけた。\n飼い主を追いかけ、誤解も解けた。"}
+
+    def fake_post(url, json, timeout):
+        captured.update(json)
+        return Response()
+
+    monkeypatch.setattr("backend.app.scenario.requests.post", fake_post)
+    story_text, error = generate_story_text(
+        "猫が飼い主を助ける",
+        "http://localhost:11434",
+        "qwen2.5:14b",
+    )
+
+    assert error is None
+    assert story_text.startswith("猫は手紙を見つけた")
+    assert "物語文だけ" in captured["prompt"]
+    assert captured["keep_alive"] == 0
 
 
 def test_generated_scenario_requires_climax_effect_tags():

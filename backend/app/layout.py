@@ -254,7 +254,7 @@ def render_placeholder_page(
         draw_dialogue(
             draw,
             (frame.x, frame.y, frame.width, frame.height),
-            panel.get("dialogue", []),
+            panel.get("dialogue") or panel.get("draft_dialogue", []),
             face_boxes,
             panel.get("characters", []),
         )

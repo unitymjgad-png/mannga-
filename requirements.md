@@ -22,6 +22,7 @@
 ### F2 シナリオ生成
 
 - promptをQwen系LLM（Ollama）に渡し、completion JSONを生成する
+- 各コマでは確定セリフではなく `draft_dialogue` を生成し、`dialogue` は画像生成後に確定する
 - 出力JSONをスキーマ検証する。コードフェンス・前置き除去、末尾カンマ修復などの堅牢化を行う
 - 検証に失敗したらエラー内容を添えて再生成を1回試みる。それでも失敗したら画面に生出力を表示し、手で直せるようにする
 - コマ数は5〜7とし、size（normal / large）、effect（none / breakout / bleed）、カメラ構図タグを必須にする
@@ -29,8 +30,9 @@
 
 ### F3 JSON表示・編集
 
-- 生成されたシナリオをコマ単位のカードで表示する（場面、行動、表情、セリフ、sfx）
+- 生成されたシナリオをコマ単位のカードで表示する（場面、行動、表情、仮セリフ、確定セリフ、sfx）
 - 各項目を画面上で編集できる。編集結果は保存され、後工程に反映される
+- 確定セリフを手動編集したコマは `dialogue_manual` で保護し、再清書・画像再生成時に上書きしない
 - 生JSON表示も切り替えられる
 
 ### F4 コマ割りプレビュー
@@ -41,12 +43,15 @@
 - 画像がまだない段階ではプレースホルダ（場面・セリフの文字入り枠）で表示する
 - テンプレートを手で選び直せる
 
-### F5 画像生成（後回しフェーズ）
+### F5 画像生成とセリフ清書
 
-- コマごとにIllustrious XL（ComfyUI API）で画像を生成する
-- キャラ属性シートを全コマ共通でプロンプトに入れ、顔の一貫性を保つ
-- compositionの吹き出し余白指示をプロンプトに反映する
-- 作風LoRAを切り替えられる。シードを記録し、同じ条件で再生成できる
+- コマごとにAnimaベースモデル（任意でLoRA）で画像を生成する
+- キャラ属性と未設定外見の自動補完を作品JSONに保持し、全コマ・再生成で同じ外見タグを使う
+- compositionに応じた吹き出し用余白と簡素な背景をプロンプトに反映し、画像内の文字・吹き出しを禁止する
+- 画像生成後、Qwen2.5-VLへ対象画像、MediaPipe顔座標、ページ全体の仮セリフを渡して確定セリフを清書する
+- 清書は絵との整合性・会話の流れを保ち、吹き出し1つあたり20文字以内を目安にする
+- 手動編集で保護されていないコマのみ清書する。全コマ/指定コマの単体再清書APIを提供する
+- シードを記録し、同じ条件で再生成できる
 - コマ単位で再生成できる
 
 ### F6 吹き出し・オノマトペ後載せ
@@ -82,7 +87,7 @@
 | 項目 | 要件 |
 |---|---|
 | 動作環境 | M6 mini、メモリ32GB。外部通信なしで全機能が動く |
-| メモリ | 重いモデルは同時実行しない。ジョブは直列実行 |
+| メモリ | 重いモデルは同時実行しない。ジョブは直列実行し、各工程切替時にモデルをアンロード |
 | 生成時間の目安 | シナリオ生成1件：数十秒。画像生成1コマ：数十秒。1ページ完成まで数分〜十数分を許容 |
 | 進捗表示 | ジョブの進捗をバーで表示し、完成までの概算時間を表示する（ジョブAPIポーリング） |
 | エラー処理 | JSON形式崩れ、モデル未起動、生成失敗時に、原因と次の操作を画面に出す。再試行ボタンを持つ |
@@ -111,11 +116,10 @@ pages（ページ）
   id, work_id, page_no, template_id, image_path
 
 panels（コマ）
-  id, page_id, panel_no, size, scene, action, expression,
-  composition, dialogue_json, sfx, image_path, seed
+  id, work_id, panel_no, prompt, seed, image_path, created_at
 
 jobs（生成ジョブ）
-  id, work_id, type（scenario / image / lettering / evaluate / repair）,
+  id, work_id, type（scenario / image / dialogue / evaluate / repair）,
   status（queued / running / done / failed）, progress, error, created_at, finished_at
 
 evaluations（採点結果）
@@ -123,4 +127,6 @@ evaluations（採点結果）
 ```
 
 - シナリオJSONはworks.scenario_jsonに丸ごと保存し、panelsは編集・再生成のために展開する
+- コマのシナリオ項目は `works.scenario_json` 内の `pages[].panels[]` に保存する。`draft_dialogue`、`dialogue`、`dialogue_manual` もJSON内に保持するためSQLスキーマ変更は不要
+- 起動時のJSON互換処理で旧作品の既存セリフを `draft_dialogue` に複製し、従来の `dialogue` は保持する
 - 修正ループの各版はevaluations.attemptで区別し、採用版をworksに記録する

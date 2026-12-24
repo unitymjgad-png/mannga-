@@ -3,31 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ローカル漫画メーカー</title>
+  <meta name="theme-color" content="#171714">
+  <title>MANGA STUDIO</title>
   <link rel="stylesheet" href="/app/styles.css">
 </head>
 <body>
-  <main class="shell">
-    <header>
-      <h1>ローカル漫画メーカー</h1>
-      <p>シナリオ生成からページプレビューまで</p>
-    </header>
+  <header class="topbar">
+    <a class="brand" href="/app/" aria-label="MANGA STUDIO ホーム">
+      <span class="brand-mark">漫</span>
+      <span>MANGA <strong>STUDIO</strong></span>
+    </a>
+    <div class="top-actions">
+      <span id="status" class="status" aria-live="polite">作品を生成してください</span>
+      <button id="dataset-button" class="button ghost" type="button">学習データ</button>
+      <button id="download-button" class="button primary" type="button" disabled>
+        <span aria-hidden="true">↓</span> PNGで保存
+      </button>
+    </div>
+  </header>
 
-    <section class="grid">
-      <form id="create-form" class="card">
-        <h2>作成</h2>
-        <label>ジャンル
-          <select name="genre">
-            <option>コメディ</option>
-            <option>恋愛</option>
-            <option>冒険</option>
-            <option>日常</option>
-            <option>ホラー</option>
-            <option>SF</option>
-            <option>ファンタジー</option>
-          </select>
-        </label>
-        <label>雰囲気<input name="mood" value="ほのぼの"></label>
+  <main class="studio">
+    <aside class="left-panel">
+      <div class="panel-heading">
+        <div>
+          <span class="eyebrow">CREATE</span>
+          <h1>新しい作品</h1>
+        </div>
+        <span class="draft-badge">DRAFT</span>
+      </div>
+
+      <form id="create-form" class="create-form">
+        <div class="field-row">
+          <label>ジャンル
+            <select name="genre">
+              <option>コメディ</option>
+              <option>恋愛</option>
+              <option>冒険</option>
+              <option>日常</option>
+              <option>ホラー</option>
+              <option>SF</option>
+              <option>ファンタジー</option>
+            </select>
+          </label>
+          <label>雰囲気
+            <input name="mood" value="ほのぼの">
+          </label>
+        </div>
         <label>結末
           <select name="ending">
             <option>オチあり</option>
@@ -36,22 +57,52 @@
             <option>余韻</option>
           </select>
         </label>
-        <label>あらすじ<textarea name="synopsis" rows="5" required>猫が飼い主の忘れ物を発見するが、飼い主は猫が盗んだと思う。</textarea></label>
-        <button type="submit">シナリオを生成</button>
+        <label>あらすじ
+          <textarea name="synopsis" rows="6" required>猫が飼い主の忘れ物を発見するが、飼い主は猫が盗んだと思う。</textarea>
+        </label>
+        <button class="button generate" type="submit">
+          <span class="spark" aria-hidden="true">✦</span>
+          シナリオを生成
+          <span aria-hidden="true">→</span>
+        </button>
       </form>
 
-      <section class="card preview">
-        <h2>プレビュー</h2>
-        <div id="status">作品を生成してください</div>
-        <p class="estimate-note">
-          完成までの目安: 約4〜12分（1ページ・5〜7コマの場合。シナリオ約30〜90秒、コマ画像は1枚約30〜90秒、ページ合成は数秒。モデルやPCの状態で変わります）
-        </p>
-        <section id="progress-panel" aria-live="polite">
+      <section class="progress-card" aria-label="生成進捗">
+        <div class="progress-top">
           <label id="progress-label" for="job-progress">処理の進捗</label>
-          <progress id="job-progress" max="100" value="0"></progress>
-          <p id="progress-eta">処理を開始すると、残り時間の目安を表示します。</p>
-        </section>
-        <label>テンプレート
+          <span id="progress-percent">0%</span>
+        </div>
+        <progress id="job-progress" max="100" value="0"></progress>
+        <p id="progress-eta">処理を開始すると、残り時間の目安を表示します。</p>
+      </section>
+
+      <section class="history-section">
+        <div class="section-heading">
+          <h2>作品履歴</h2>
+          <button id="refresh-history" class="icon-button" type="button" title="履歴を更新" aria-label="履歴を更新">↻</button>
+        </div>
+        <div class="history-filters">
+          <input id="history-search" type="search" placeholder="作品を検索">
+          <select id="history-genre" aria-label="ジャンルで絞り込み">
+            <option value="">全ジャンル</option>
+            <option>コメディ</option>
+            <option>恋愛</option>
+            <option>冒険</option>
+            <option>日常</option>
+            <option>ホラー</option>
+            <option>SF</option>
+            <option>ファンタジー</option>
+          </select>
+          <input id="history-date" type="date" aria-label="作成日で絞り込み">
+        </div>
+        <div id="history-list" class="history-list" aria-live="polite"></div>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <div class="workspace-toolbar">
+        <div class="template-control">
+          <label for="template">レイアウト</label>
           <select id="template">
             <option value="">自動</option>
             <option value="4-grid">4-grid</option>
@@ -61,49 +112,54 @@
             <option value="dynamic-6">dynamic-6</option>
             <option value="dynamic-7">dynamic-7</option>
           </select>
-        </label>
-        <button id="layout-button" type="button" disabled>ページを合成</button>
-        <button id="download-button" type="button" disabled>完成ページをPNGでダウンロード</button>
-        <button id="image-button" type="button" disabled>コマ画像を生成</button>
-        <button id="evaluate-button" type="button" disabled>再構成を採点</button>
-        <button id="dataset-button" type="button">学習データを出力</button>
-        <section id="scenario-editor" aria-label="シナリオ編集"></section>
-        <button id="save-scenario-button" type="button" disabled>シナリオを保存</button>
-        <section id="panels" aria-label="コマ画像と再生成"></section>
-        <details>
-          <summary>シナリオJSON</summary>
-          <pre id="scenario"></pre>
-        </details>
-        <img id="page-image" alt="生成した漫画ページ">
+        </div>
+        <div class="tool-actions">
+          <button id="layout-button" class="button ghost" type="button" disabled>合成</button>
+          <button id="image-button" class="button dark" type="button" disabled>コマ画像を生成</button>
+        </div>
+      </div>
+
+      <div class="canvas-area">
+        <div class="canvas-stage">
+          <div class="empty-canvas" id="empty-canvas">
+            <div class="empty-mark">漫</div>
+            <h2>物語を作る</h2>
+            <p>あらすじを入力して、漫画の世界を生成します。</p>
+          </div>
+          <img id="page-image" alt="生成した漫画ページ">
+        </div>
+      </div>
+
+      <section class="scenario-preview" id="scenario-preview" aria-live="polite" hidden>
+        <span class="eyebrow">STORY</span>
+        <h2 id="scenario-title"></h2>
+        <p id="scenario-story-text"></p>
+        <ol id="scenario-outline"></ol>
       </section>
+
+      <div class="bottom-actions">
+        <button id="rewrite-dialogue-button" class="button ghost" type="button" disabled>セリフを清書</button>
+        <button id="evaluate-button" class="button ghost" type="button" disabled>再構成を採点</button>
+        <button id="save-scenario-button" class="button primary" type="button" disabled>シナリオを保存</button>
+      </div>
     </section>
 
-    <section class="card history">
-      <h2>作品履歴</h2>
-      <div class="history-filters">
-        <label>タイトル・あらすじで検索
-          <input id="history-search" type="search" placeholder="検索語">
-        </label>
-        <label>ジャンル
-          <select id="history-genre">
-            <option value="">すべて</option>
-            <option>コメディ</option>
-            <option>恋愛</option>
-            <option>冒険</option>
-            <option>日常</option>
-            <option>ホラー</option>
-            <option>SF</option>
-            <option>ファンタジー</option>
-          </select>
-        </label>
-        <label>作成日
-          <input id="history-date" type="date">
-        </label>
-        <button id="refresh-history" type="button">履歴を更新</button>
+    <aside class="right-panel">
+      <div class="panel-heading compact">
+        <div>
+          <span class="eyebrow">PANELS</span>
+          <h2>コマ編集</h2>
+        </div>
       </div>
-      <div id="history-list" aria-live="polite"></div>
-    </section>
+      <div id="panels" class="panel-list" aria-label="コマ画像と再生成"></div>
+      <section id="scenario-editor" class="scenario-editor" aria-label="シナリオ編集"></section>
+      <details class="json-details">
+        <summary>シナリオJSON</summary>
+        <pre id="scenario"></pre>
+      </details>
+    </aside>
   </main>
+
   <script src="/app/app.js"></script>
 </body>
 </html>

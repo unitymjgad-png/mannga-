@@ -1,4 +1,4 @@
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, validator
 
@@ -26,6 +26,12 @@ class Dialogue(BaseModel):
     bubble: Literal["normal", "shout", "thought", "whisper", "monologue"] = "normal"
 
 
+class CharacterDesign(BaseModel):
+    name: str
+    name_en: str
+    design: str
+
+
 class Panel(BaseModel):
     size: Literal["normal", "large", "medium", "small"] = "normal"
     scene: str = ""
@@ -44,7 +50,9 @@ class Panel(BaseModel):
         "detail",
     ] = "medium_shot"
     effect: Literal["none", "breakout", "bleed"] = "none"
+    draft_dialogue: List[Dialogue] = Field(default_factory=list)
     dialogue: List[Dialogue] = Field(default_factory=list)
+    dialogue_manual: bool = False
     sfx: str = ""
 
     @validator("composition", pre=True)
@@ -89,6 +97,8 @@ class Page(BaseModel):
 class Scenario(BaseModel):
     title: str
     pages: List[Page]
+    story_text: str = ""
+    character_designs: List[CharacterDesign] = Field(default_factory=list)
 
 
 class WorkUpdate(BaseModel):
@@ -98,6 +108,10 @@ class WorkUpdate(BaseModel):
 class LayoutRequest(BaseModel):
     template_id: str = ""
     page_no: int = 1
+
+
+class DialogueRewriteRequest(BaseModel):
+    panel_no: Optional[int] = None
 
 
 class EvaluationRequest(BaseModel):

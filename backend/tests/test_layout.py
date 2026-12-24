@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -106,6 +107,31 @@ def test_render_placeholder_page_draws_vertical_dialogue_variants():
             assert image.size == (1200, 1600)
 
 
+def test_placeholder_uses_draft_dialogue_until_final_dialogue_exists(monkeypatch):
+    observed = []
+    monkeypatch.setattr(
+        layout,
+        "draw_dialogue",
+        lambda draw, frame, dialogue, face_boxes, characters: observed.append(
+            list(dialogue)
+        ),
+    )
+    scenario = {
+        "title": "仮セリフ",
+        "pages": [{
+            "panels": [{
+                "draft_dialogue": [{"speaker": "主人公", "text": "行こう"}],
+                "dialogue": [],
+            }],
+        }],
+    }
+
+    with TemporaryDirectory() as directory:
+        render_placeholder_page(scenario, "", Path(directory) / "page.png")
+
+    assert observed == [[{"speaker": "主人公", "text": "行こう"}]]
+
+
 def test_render_generated_page_uses_face_detection(monkeypatch):
     detected_images = []
     monkeypatch.setattr(
@@ -202,6 +228,7 @@ def test_bleed_layer_reaches_page_edge(monkeypatch):
 
 def test_build_panel_prompt():
     panel = {
+        "composition": "wide_shot",
         "image_description_en": (
             "A white and gray tabby cat notices a wallet while its adult owner watches."
         ),
@@ -213,6 +240,8 @@ def test_build_panel_prompt():
     assert "cat notices a wallet" in prompt
     assert "white and gray tabby cat" in prompt
     assert "One single scene from one moment" in prompt
+    assert "negative space in the upper corner" in prompt
+    assert "No text, lettering, captions, or speech bubbles" in prompt
     assert "panel size" not in prompt
 
 
@@ -226,9 +255,9 @@ def test_translate_work_for_images_uses_validated_local_translation(monkeypatch)
         def json(self):
             return {
                 "response": (
-                    '{"cast":[{"name":"飼い主","name_en":"owner",'
+                    '{"cast":[{"name":"owner","name_en":"owner",'
                     '"design":"an adult cat owner"},'
-                    '{"name":"猫","name_en":"cat",'
+                    '{"name":"cat","name_en":"cat",'
                     '"design":"a short-haired house cat"}],"panels":[{'
                     '"description":"A short-haired house cat finds a wallet while its adult owner watches."}]}'
                 )
@@ -263,9 +292,115 @@ def test_translate_work_for_images_uses_validated_local_translation(monkeypatch)
     assert "owner (an adult cat owner)" in description
     assert "猫が財布を見つける" in captured["prompt"]
     assert "wide establishing shot" in captured["prompt"]
+    assert captured["keep_alive"] == 0
+    assert translated["scenario_json"]["character_designs"][0]["design"] == "an adult cat owner"
     assert work["scenario_json"]["pages"][0]["panels"][0].get(
         "image_description_en"
     ) is None
+
+
+def test_translate_work_for_images_reuses_saved_character_designs(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "response": (
+                    '{"cast":[{"name":"猫","name_en":"cat",'
+                    '"design":"a changed gray cat"}],"panels":[{'
+                    '"description":"A cat sits by the window."}]}'
+                )
+            }
+
+    monkeypatch.setattr(
+        "backend.app.image_generate.requests.post",
+        lambda *args, **kwargs: Response(),
+    )
+    work = {
+        "characters_json": [],
+        "scenario_json": {
+            "character_designs": [{
+                "name": "猫",
+                "name_en": "cat",
+                "design": "a white cat with blue eyes",
+            }],
+            "pages": [{
+                "panels": [{
+                    "characters": ["猫"],
+                    "scene": "窓辺",
+                    "action": "座る",
+                    "expression": "穏やか",
+                    "composition": "medium_shot",
+                }],
+            }],
+        },
+    }
+
+    translated = translate_work_for_images(work, "http://localhost:11434", "qwen")
+
+    assert translated["scenario_json"]["character_designs"][0]["design"] == (
+        "a white cat with blue eyes"
+    )
+    assert "a white cat with blue eyes" in translated["scenario_json"]["pages"][0][
+        "panels"
+    ][0]["image_description_en"]
+
+
+def test_translate_work_for_images_retries_missing_cast_design(monkeypatch):
+    responses = [
+        {
+            "cast": [],
+            "panels": [{"description": "A cat sits by the window."}],
+        },
+        {
+            "cast": [{
+                "name": "猫",
+                "name_en": "cat",
+                "design": "a white cat with blue eyes",
+            }],
+        },
+    ]
+    captured = []
+
+    class Response:
+        def __init__(self, content):
+            self.content = content
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": json.dumps(self.content, ensure_ascii=False)}
+
+    def fake_post(url, json, timeout):
+        captured.append(json)
+        return Response(responses.pop(0))
+
+    monkeypatch.setattr("backend.app.image_generate.requests.post", fake_post)
+    work = {
+        "characters_json": [],
+        "scenario_json": {
+            "pages": [{
+                "panels": [{
+                    "characters": ["猫"],
+                    "scene": "窓辺",
+                    "action": "座る",
+                    "expression": "穏やか",
+                    "composition": "medium_shot",
+                }],
+            }],
+        },
+    }
+
+    translated = translate_work_for_images(work, "http://localhost:11434", "qwen")
+
+    assert len(captured) == 2
+    assert captured[0]["keep_alive"] == captured[1]["keep_alive"] == 0
+    assert "猫" in captured[1]["prompt"]
+    assert translated["scenario_json"]["character_designs"][0]["design"] == (
+        "a white cat with blue eyes"
+    )
 
 
 def test_select_panels_for_regeneration():
@@ -347,6 +482,7 @@ def test_evaluation_flags_panel_artifacts_and_uses_scenario_context(
     assert "分割画面" in captured["prompt"]
     assert "制作シナリオ" in captured["prompt"]
     assert "右上、左上、右下、左下" in captured["prompt"]
+    assert captured["keep_alive"] == 0
 
 
 def test_panels_to_regenerate_prefers_failures_and_falls_back_to_all():

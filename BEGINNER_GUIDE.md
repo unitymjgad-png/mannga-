@@ -7,7 +7,7 @@
 現在は、次の流れを利用できます。
 
 1. あらすじを入力する
-2. Ollamaが5〜7コマのシナリオを作る
+2. Ollamaが短い物語文を作り、そこから5〜7コマのシナリオを作る
 3. コマ割りテンプレートを選ぶ
 4. Animaでコマの画像を作る（LoRAは任意）
 5. 縦書きの吹き出しを合成し、完成ページをPNGで保存する
@@ -40,7 +40,7 @@ macOSの「ターミナル」は、文字でアプリを起動・停止するた
 cd "/Users/an/Downloads/漫画メーカー/mannga-"
 python3 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:14b
 ollama pull qwen2.5vl:7b
 ```
 
@@ -58,7 +58,7 @@ cd "/Users/an/Downloads/漫画メーカー/mannga-"
 モデルを初めて使う場合は、先に次を実行してダウンロードします。
 
 ```bash
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:14b
 ollama pull qwen2.5vl:7b
 ```
 
@@ -78,20 +78,7 @@ http://127.0.0.1:8000/api/health
 
 ## 4. 画像生成をする準備
 
-ComfyUIは別のターミナルで起動します。
-
-```bash
-cd "/Users/an/workspace/ComfyUI"
-.venv/bin/python main.py --listen 127.0.0.1 --port 8188 --cpu
-```
-
-このコマンドはComfyUIの画面ではなく、画像生成の内部サーバーを起動します。
-
-確認先:
-
-```text
-http://127.0.0.1:8188
-```
+画像生成サーバーを別途起動する必要はありません。アプリがAnima用のDiffusersスクリプトを別プロセスで実行します。初回利用前に、バックエンドが使うPython環境とAnimaモデルのパスが存在することを確認してください。
 
 画像生成では次のモデルを利用しています。V1 LoRAは特定キャラクター「Yumi」用のため、既定では無効です。
 
@@ -110,7 +97,7 @@ http://127.0.0.1:8188
 
 「シナリオを生成」を押します。
 
-しばらくすると右側にJSON形式のシナリオが表示されます。
+しばらくすると「生成したお話」に、まず読み物としての物語文、その下にコマごとの流れが表示されます。物語の筋を先に確認してから、下の編集カードで各コマを修正できます。「シナリオJSON」を開くと機械処理用のJSONも確認できます。
 
 ### ③ ページを合成
 
@@ -132,7 +119,7 @@ http://127.0.0.1:8188
 
 「コマ画像を生成」を押します。
 
-コマ数は5〜7つです。完了後、再度「ページを合成」を押すと生成画像付きのページになります。完成ページの下にある「完成ページをPNGでダウンロード」で保存できます。
+コマ数は5〜7つです。生成後、Qwen2.5-VLが画像の表情・ポーズとMediaPipeの顔位置を見て仮セリフを清書し、ページを自動合成します。手動で書き換えたコマはAI清書から保護されます。画像を作り直した後にもう一度清書したい場合は「画像に合わせてセリフを再清書」を押してください。完成ページの下にある「完成ページをPNGでダウンロード」で保存できます。
 
 注意: `M6 mini`でも、コマ画像生成は数分かかる場合があります。
 
@@ -186,7 +173,7 @@ CSVは次の2列です。
 
 ```bash
 cd "/Users/an/Downloads/漫画メーカー/mannga-"
-VLM_MODEL=qwen2.5vl:7b OLLAMA_MODEL=qwen2.5:7b .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+VLM_MODEL=qwen2.5vl:7b OLLAMA_MODEL=qwen2.5:14b .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
 ### Ollamaに接続できない
@@ -203,7 +190,7 @@ JSONが返れば接続しています。返らない場合はOllamaアプリを�
 
 ```bash
 ollama list
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:14b
 ollama pull qwen2.5vl:7b
 ```
 
@@ -211,9 +198,9 @@ ollama pull qwen2.5vl:7b
 
 次を確認します。
 
-1. ComfyUIではなく、Anima用環境が起動している
-2. ベースモデルとLoRAのフォルダーが存在する
-3. バックエンドと画像生成サーバーが同時に起動している
+1. `/Users/an/workspace/ComfyUI/.venv/bin/python` が存在する（画像生成スクリプトの実行環境）
+2. Animaベースモデルと、使用する場合はLoRAのフォルダーが存在する
+3. バックエンドが起動している
 
 ## 8. サーバーの停止方法
 

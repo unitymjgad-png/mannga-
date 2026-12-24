@@ -1,0 +1,201 @@
+import base64
+import json
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import requests
+from PIL import Image
+
+from .evaluate import clean_json
+from .lettering import detect_face_boxes
+from .models import Dialogue
+
+
+BUBBLE_TYPES = {"normal", "shout", "thought", "whisper", "monologue"}
+MAX_DIALOGUE_LENGTH = 20
+SPACE_CANDIDATES = {
+    "upper_left": (0.03, 0.03, 0.40, 0.30),
+    "upper_right": (0.60, 0.03, 0.97, 0.30),
+    "lower_left": (0.03, 0.70, 0.40, 0.97),
+    "lower_right": (0.60, 0.70, 0.97, 0.97),
+}
+
+
+class DialogueRewriteError(Exception):
+    pass
+
+
+def _available_space(face_boxes: List[Tuple[float, float, float, float]]) -> List[dict]:
+    regions = []
+    for name, box in SPACE_CANDIDATES.items():
+        overlaps_face = any(
+            min(box[2], face[2]) > max(box[0], face[0])
+            and min(box[3], face[3]) > max(box[1], face[1])
+            for face in face_boxes
+        )
+        if not overlaps_face:
+            regions.append({"name": name, "normalized_box": box})
+    return regions
+
+
+def rewrite_dialogue(
+    scenario: Dict,
+    panel_images: List[Dict],
+    ollama_url: str,
+    model: str,
+    panel_numbers: Optional[List[int]] = None,
+    timeout: int = 180,
+) -> Tuple[Dict, List[int], List[int]]:
+    pages = scenario.get("pages", [])
+    if (
+        not pages
+        or not isinstance(pages[0], dict)
+        or not isinstance(pages[0].get("panels"), list)
+    ):
+        raise DialogueRewriteError("セリフ清書対象のコマがありません")
+
+    panels = pages[0]["panels"]
+    selected = panel_numbers or list(range(1, len(panels) + 1))
+    if any(panel_no < 1 or panel_no > len(panels) for panel_no in selected):
+        raise DialogueRewriteError("セリフ清書のコマ番号が範囲外です")
+
+    image_by_number = {item["panel_no"]: item for item in panel_images}
+    rewritten = []
+    skipped = []
+    model_used = False
+    page_context = [
+        {
+            "panel_no": index,
+            "scene": panel.get("scene", ""),
+            "action": panel.get("action", ""),
+            "expression": panel.get("expression", ""),
+            "draft_dialogue": panel.get("draft_dialogue", panel.get("dialogue", [])),
+            "final_dialogue": panel.get("dialogue", []),
+        }
+        for index, panel in enumerate(panels, start=1)
+    ]
+
+    try:
+        for panel_no in dict.fromkeys(selected):
+            panel = panels[panel_no - 1]
+            if panel.get("dialogue_manual"):
+                skipped.append(panel_no)
+                continue
+            image_record = image_by_number.get(panel_no)
+            image_path = Path(image_record["image_path"]) if image_record else None
+            if image_path is None or not image_path.is_file():
+                raise DialogueRewriteError(
+                    "コマ{}の生成画像が見つかりません".format(panel_no)
+                )
+
+            with Image.open(image_path) as source:
+                image = source.convert("RGB")
+                face_boxes = detect_face_boxes(image)
+                encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
+
+            target_context = {
+                "panel_no": panel_no,
+                "scene": panel.get("scene", ""),
+                "characters": panel.get("characters", []),
+                "action": panel.get("action", ""),
+                "expression": panel.get("expression", ""),
+                "composition": panel.get("composition", ""),
+                "draft_dialogue": panel.get(
+                    "draft_dialogue", panel.get("dialogue", [])
+                ),
+                "face_boxes_normalized": face_boxes,
+                "candidate_bubble_regions": _available_space(face_boxes),
+            }
+            prompt = (
+                "あなたは漫画のセリフ編集者です。添付画像は指定コマの完成イラストです。"
+                "画像の表情・ポーズ・視線とページ全体の会話の流れを読み、"
+                "仮セリフの意図を保ちながら自然で短い確定セリフに書き直してください。"
+                "絵で分かる説明を繰り返さず、吹き出し1つあたり日本語20文字以内を目安にし、"
+                "長い説明は削るか会話として簡潔にしてください。"
+                "顔座標と候補領域を参照し、顔に被らない余白を使ってください。"
+                "出力はJSONのみ。形式は "
+                '{"dialogue":[{"speaker":"話者","text":"短いセリフ","bubble":"normal"}]}。'
+                "bubbleはnormal、shout、thought、whisper、monologueから選びます。"
+                "不要なセリフは空配列にできます。"
+                "\nページ全体: "
+                + json.dumps(page_context, ensure_ascii=False)
+                + "\n対象コマ: "
+                + json.dumps(target_context, ensure_ascii=False)
+            )
+            model_used = True
+            response = requests.post(
+                ollama_url.rstrip("/") + "/api/generate",
+                json={
+                    "model": model,
+                    "prompt": prompt,
+                    "images": [encoded],
+                    "stream": False,
+                    "format": "json",
+                    "keep_alive": "10m",
+                    "options": {"temperature": 0.3},
+                },
+                timeout=timeout,
+            )
+            response.raise_for_status()
+            body = response.json()
+            if not isinstance(body, dict):
+                raise DialogueRewriteError("Qwen2.5-VLの応答形式が正しくありません")
+            try:
+                parsed = clean_json(body.get("response", ""))
+            except (json.JSONDecodeError, ValueError) as error:
+                raise DialogueRewriteError(
+                    "Qwen2.5-VLの清書結果が正しいJSONではありません: {}".format(error)
+                ) from error
+            if not isinstance(parsed, dict):
+                raise DialogueRewriteError(
+                    "Qwen2.5-VLの清書結果がオブジェクトではありません"
+                )
+            dialogue = parsed.get("dialogue")
+            if not isinstance(dialogue, list):
+                raise DialogueRewriteError("清書結果のdialogueが配列ではありません")
+            validated = []
+            for item in dialogue:
+                if (
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("speaker", ""), str)
+                    or not isinstance(item.get("text"), str)
+                    or not item["text"].strip()
+                    or not isinstance(item.get("bubble", "normal"), str)
+                    or item.get("bubble", "normal") not in BUBBLE_TYPES
+                ):
+                    raise DialogueRewriteError("清書結果のセリフ形式が正しくありません")
+                text = item["text"].strip()
+                if len(text) > MAX_DIALOGUE_LENGTH:
+                    raise DialogueRewriteError(
+                        "コマ{}のセリフが{}文字を超えています".format(
+                            panel_no, MAX_DIALOGUE_LENGTH
+                        )
+                    )
+                validated.append(
+                    Dialogue(
+                        speaker=item.get("speaker", ""),
+                        text=text,
+                        bubble=item.get("bubble", "normal"),
+                    ).dict()
+                )
+            panel["dialogue"] = validated
+            panel["dialogue_manual"] = False
+            page_context[panel_no - 1]["final_dialogue"] = validated
+            rewritten.append(panel_no)
+    except requests.RequestException as error:
+        raise DialogueRewriteError("Qwen2.5-VL接続エラー: {}".format(error)) from error
+    finally:
+        if model_used:
+            response = requests.post(
+                ollama_url.rstrip("/") + "/api/generate",
+                json={
+                    "model": model,
+                    "prompt": "",
+                    "stream": False,
+                    "keep_alive": 0,
+                },
+                timeout=30,
+            )
+            response.raise_for_status()
+
+    return scenario, rewritten, skipped

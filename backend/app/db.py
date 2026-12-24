@@ -82,6 +82,44 @@ class Database:
                 );
                 """
             )
+            self._migrate_scenario_dialogue(connection)
+
+    @staticmethod
+    def _migrate_scenario_dialogue(connection: sqlite3.Connection) -> None:
+        rows = connection.execute(
+            "SELECT id, scenario_json FROM works WHERE scenario_json IS NOT NULL"
+        ).fetchall()
+        for row in rows:
+            try:
+                scenario = json.loads(row["scenario_json"])
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(scenario, dict) or not isinstance(
+                scenario.get("pages"), list
+            ):
+                continue
+            changed = False
+            for page in scenario.get("pages", []):
+                if not isinstance(page, dict) or not isinstance(
+                    page.get("panels"), list
+                ):
+                    continue
+                for panel in page.get("panels", []):
+                    if not isinstance(panel, dict):
+                        continue
+                    if "draft_dialogue" not in panel:
+                        panel["draft_dialogue"] = json.loads(
+                            json.dumps(panel.get("dialogue", []), ensure_ascii=False)
+                        )
+                        changed = True
+                    if "dialogue_manual" not in panel:
+                        panel["dialogue_manual"] = False
+                        changed = True
+            if changed:
+                connection.execute(
+                    "UPDATE works SET scenario_json = ? WHERE id = ?",
+                    (json.dumps(scenario, ensure_ascii=False), row["id"]),
+                )
 
     def create_work(self, prompt: str, input_data: Dict[str, Any]) -> Dict[str, Any]:
         work_id = str(uuid4())

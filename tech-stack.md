@@ -3,23 +3,22 @@
 ## 全体構成
 
 ```text
-ブラウザ（React）
+ブラウザ（HTML / CSS / JavaScript）
   │ HTTP / SSE（進捗）
 FastAPI（Python）── ジョブキュー（直列実行）
-  ├─ Ollama API ── Qwen系LLM（シナリオ）／ Qwen2.5-VL（再構成評価）
-  ├─ ComfyUI API ── Illustrious XL＋作風LoRA（画像生成、後回し）
+  ├─ Ollama API ── Qwen2.5 14B（仮シナリオ）／ Qwen2.5-VL 7B（セリフ清書・評価）
+  ├─ Diffusers ── Anima Base＋任意LoRA（コマ画像生成）
   ├─ Pillow / MediaPipe ── コマ割り合成、吹き出し・オノマトペ後載せ
   └─ SQLite ── 作品、生成履歴、採点ログ
 ```
 
 ## 選定
 
-### フロントエンド：Vite + React + TypeScript
+### フロントエンド：HTML + CSS + JavaScript
 
 - ローカル単独実行が前提で、SSR・SEO・配信最適化は不要。Next.jsの利点が活きない
-- Viteは起動とビルドが軽く、FastAPIと別ポートで並べて動かす構成が単純
-- 将来Next.jsへ移す場合も、Reactコンポーネントはほぼ流用できる
-- UI部品は自前CSSで足りる規模。必要になればTailwind CSSを追加
+- FastAPIのStaticFilesで配信し、Node.jsのビルド工程なしでローカル利用できる
+- UI部品は自前CSSとJavaScriptで足りる規模
 
 ### バックエンド：Python + FastAPI
 
@@ -42,11 +41,11 @@ FastAPI（Python）── ジョブキュー（直列実行）
 - PDF→シナリオ変換コードもOllama前提で作ってあり、接続方式を統一できる
 - Adaptionで学習したWeightsも、GGUF化すればOllamaに載せられる想定
 
-### 画像生成：ComfyUI API連携（後回しフェーズ）
+### 画像生成：Diffusers + Anima
 
-- Illustrious XL、作風LoRAの切替、シード固定をワークフローJSONで制御できる
-- 自前でdiffusersを組むより、LoRA運用と再現性の管理が楽
-- Phase 3まではモック画像（プレースホルダ）で代替し、接続は後回し
+- Anima Baseを別プロセスで実行し、任意のLoRAとseedを適用する
+- Ollamaの翻訳/清書工程とは順番に実行し、Animaの終了時にMPSメモリを解放する
+- ComfyUIサーバーは使わず、既存のComfyUI Python環境からDiffusersスクリプトを起動する
 
 ### 画像処理：Pillow + MediaPipe
 
@@ -66,20 +65,20 @@ FastAPI（Python）── ジョブキュー（直列実行）
 
 | 工程 | モデル | 目安 |
 |---|---|---|
-| シナリオ生成 | Qwen系LLM 8〜14B級量子化 | 約6〜9GB |
-| 画像生成 | Illustrious XL（＋LoRA） | 約7GB |
-| 再構成評価 | Qwen2.5-VL 7B量子化 | 約6GB |
+| シナリオ生成 | Qwen2.5 14B（`OLLAMA_MODEL`で変更可） | モデル量子化/設定に依存 |
+| 画像生成 | Anima Base（＋任意LoRA） | モデル設定に依存 |
+| セリフ清書・再構成評価 | Qwen2.5-VL 7B（`VLM_MODEL`で変更可） | モデル量子化/設定に依存 |
 | 後載せ・コマ割り | MediaPipe＋Pillow | 1GB未満 |
 
 - 32B級LLM（約20GB）は画像生成と同時実行が厳しいため使わない
-- ジョブ実行順序：シナリオ → 画像生成 → 後載せ → 評価 → （修正なら該当コマだけ再生成）
-- Ollamaのkeep_aliveを短く設定し、工程切替時にメモリを空ける
+- ジョブ実行順序：仮シナリオ → Anima画像生成 → VLMセリフ清書 → 後載せ → 評価 → （修正なら該当コマだけ再生成）
+- Ollama呼び出し後にモデルをアンロードし、Animaは別プロセス終了後に解放する
 
 ## ディレクトリ構成（案）
 
 ```text
 local-manga-maker/
-  frontend/          # Vite + React + TypeScript
+  frontend/          # HTML + CSS + JavaScript
   backend/
     app/
       main.py        # FastAPIエントリ
@@ -87,6 +86,7 @@ local-manga-maker/
       scenario.py    # Ollama連携、JSON検証・修復
       layout.py      # コマ割りテンプレート、合成
       lettering.py   # 吹き出し・オノマトペ後載せ
+      dialogue.py    # Qwen2.5-VLによる画像ベースのセリフ清書
       evaluate.py    # Qwen2.5-VL採点、修正ループ
       db.py          # SQLite
     data/
@@ -98,6 +98,6 @@ local-manga-maker/
 ## 開発環境
 
 - Python 3.11以上、Node.js 20以上
-- Ollama（Qwen系モデルをpull済みであること）
-- ComfyUIはPhase 3で導入。それまでは不要
+- Ollama（既定モデル `qwen2.5:14b` と `qwen2.5vl:7b` をpull済みであること）
+- Animaモデルと、Diffusers実行用Python環境
 - 起動は2コマンド（backend: uvicorn、frontend: npm run dev）。慣れたら起動スクリプトにまとめる

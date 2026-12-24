@@ -91,7 +91,7 @@ def evaluate_page(
                 "images": [encoded],
                 "stream": False,
                 "format": "json",
-                "keep_alive": "10m",
+                "keep_alive": 0,
             },
             timeout=timeout,
         )

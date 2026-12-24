@@ -17,10 +17,10 @@ M6 mini（メモリ32GB）上で完全ローカル動作する、1ページ完�
 | 項目 | 状態 | 内容 |
 |---|---|---|
 | 作成・プレビュー画面 | 完了 | シナリオ生成、テンプレート選択、プレースホルダー、完成ページ表示、進捗バーと所要時間目安 |
-| シナリオ生成 | 完了 | Ollama連携、5〜7コマ・演出タグ・連続構図の検証、SQLite保存、再試行ジョブ |
+| シナリオ生成 | 完了 | Ollama `qwen2.5:14b`（環境変数で変更可）で短い物語文を作り、それを5〜7コマの構成と仮セリフに展開。物語文は画面で読みやすく表示 |
 | コマ割り・後載せ | 完了 | JSON座標の動的テンプレート、右から左の読み順、縦書き・感情別吹き出し |
 | コマ画像生成 | 完了 | Animaベースモデル、英語プロンプト生成、シード保存。V1キャラクターLoRAは任意 |
-| 再構成ループ | 完了 | Qwen2.5-VL採点、最大3回の再生成・再採点、採点履歴保存 |
+| セリフ清書・再構成ループ | 完了 | 画像生成後にQwen2.5-VLで仮セリフを清書し、採点・最大3回の再生成と再採点 |
 | 作品保存・履歴API | 完了 | SQLiteで作品・ページ・コマ・ジョブ・採点結果を保存 |
 | 学習データ出力 | 完了 | 保存作品から`prompt,completion`形式のCSVを出力・ダウンロード |
 | コマカード表示・シナリオ編集UI | 完了 | 場面・人物・動作・表情・カメラ構図・演出・セリフ・吹き出しをカード編集して保存 |
@@ -53,7 +53,7 @@ M6 mini（メモリ32GB）上で完全ローカル動作する、1ページ完�
 cd "/Users/an/Downloads/漫画メーカー/mannga-"
 python3 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:14b
 ollama pull qwen2.5vl:7b
 ```
 
@@ -87,16 +87,18 @@ APIの詳細は [backend/README.md](backend/README.md) を参照。
 ## Phase 2 プレビュー画面
 
 バックエンド起動後、ブラウザで `http://127.0.0.1:8000/app/` を開きます。
-シナリオ生成後、「ページを合成」するとプレースホルダー漫画ページをPNGで生成します。
+シナリオ生成では、まず人が読みやすい短い物語文を作り、その内容を5〜7コマの構成に展開します。画面の「生成したお話」で物語文とコマごとの流れを確認できます。
+その後「ページを合成」を押すとプレースホルダー漫画ページをPNGで生成します。
 完成ページを表示した状態で「完成ページをPNGでダウンロード」を押すと、PNG画像を保存できます。
 
 ## Phase 3 コマ画像生成
 
-Animaベースモデルでシナリオの各コマを実画像生成します。V1 LoRAはメタデータ上「Yumi」のキャラクターLoRAのため、全作品へ無条件適用しません（既定で無効）。生成前にローカルOllamaでコマの描写を英訳し、未設定のキャラクター外見は全コマ共通のデザインとして補います。Anima向けの品質タグ・ネガティブプロンプト・推奨ステップ数とCFGも適用します。LoRAを使う場合はバックエンド起動時に `MANGA_LORA_WEIGHT=0.8` を設定します。
+Animaベースモデルでシナリオの各コマを実画像生成します。V1 LoRAはメタデータ上「Yumi」のキャラクターLoRAのため、全作品へ無条件適用しません（既定で無効）。生成前にローカルOllamaでコマ描写を英訳し、未設定のキャラクター外見は作品JSONに固定保存して全コマで再利用します。吹き出し用の余白と文字・吹き出し禁止の指示もプロンプトに適用します。画像生成後、Qwen2.5-VLが画像・MediaPipe顔座標・仮セリフから確定セリフを清書し、既存ページを再合成します。LoRAを使う場合はバックエンド起動時に `MANGA_LORA_WEIGHT=0.8` を設定します。
 
 ```text
 POST /api/works/{work_id}/images/generate?seed=2026
 GET  /api/works/{work_id}/panels/{panel_no}/image
+POST /api/works/{work_id}/dialogue/rewrite
 POST /api/works/{work_id}/layout
 ```
 
@@ -124,18 +126,19 @@ GET  /api/dataset/download
 
 | 役割 | 実体 | 学習 |
 |---|---|---|
-| シナリオAI（セリフ一体化） | Qwen系LLM（Ollama実行） | Adaptionで学習予定（後回し） |
+| シナリオAI（仮セリフ） | Qwen2.5 14B（Ollama実行、`OLLAMA_MODEL` で変更可） | Adaptionで学習予定（後回し） |
 | 画像生成AI | Anima Base（任意でYumiキャラクターLoRA） | 個別キャラLoRAの汎用利用はしない |
 | コマ割り | ルールベース（テンプレート10〜20種） | なし |
 | 吹き出し・オノマトペ後載せ | Pillow描画＋MediaPipe顔検出＋辞書 | なし |
-| 再構成AI（評価・修正） | Qwen2.5-VL（プロンプト採点） | まずプロンプト |
+| セリフ清書・再構成AI | Qwen2.5-VL（画像を見て清書・採点） | まずプロンプト |
 
 ## データ形式（つなぎ目）
 
 - prompt：ジャンル・雰囲気・形式・結末のタグ＋キャラ属性＋あらすじ
-- completion：JSON（title、pages[].panels[] に size / scene / characters / action / expression / composition / dialogue / sfx）
-- dialogue は speaker / text / bubble（normal / shout / thought / whisper）
-- セリフ文はシナリオ段階で確定、吹き出し配置は漫画側で最終調整
+- completion：JSON（title、pages[].panels[] に size / scene / characters / action / expression / composition / draft_dialogue / dialogue / dialogue_manual / sfx）
+- `draft_dialogue` はシナリオ生成時の意図・要旨、`dialogue` は画像生成後に確定したセリフ
+- dialogue は speaker / text / bubble（normal / shout / thought / whisper / monologue）
+- 手動編集したコマは `dialogue_manual=true` として自動清書から保護
 
 ## 既存資産
 

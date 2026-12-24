@@ -15,9 +15,15 @@ from fastapi.staticfiles import StaticFiles
 
 from .db import Database
 from .jobs import SerialJobQueue
-from .models import LayoutRequest, ScenarioInput, WorkUpdate
+from .models import (
+    DialogueRewriteRequest,
+    LayoutRequest,
+    ScenarioInput,
+    WorkUpdate,
+)
 from .models import EvaluationRequest
-from .scenario import build_prompt, generate_scenario
+from .scenario import build_prompt, generate_scenario, generate_story_text
+from .dialogue import rewrite_dialogue
 from .layout import (
     TEMPLATES,
     choose_template,
@@ -33,7 +39,7 @@ DATA_DIR = ROOT / "data"
 DATABASE_PATH = DATA_DIR / "manga.db"
 OUTPUT_DIR = ROOT / "output"
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:14b")
 
 database = Database(DATABASE_PATH)
 job_queue = SerialJobQueue()
@@ -81,8 +87,15 @@ def create_scenario(input_data: ScenarioInput):
 
     def run_generation():
         database.update_job(job["id"], "running", 10)
-        database.update_job(job["id"], "running", 50)
-        scenario, error = generate_scenario(prompt, OLLAMA_URL, OLLAMA_MODEL)
+        story_text, error = generate_story_text(prompt, OLLAMA_URL, OLLAMA_MODEL)
+        if not error:
+            database.update_job(job["id"], "running", 45)
+            scenario, error = generate_scenario(
+                prompt,
+                OLLAMA_URL,
+                OLLAMA_MODEL,
+                story_text=story_text,
+            )
         if error:
             database.update_job(job["id"], "failed", 100, error)
             with database.connect() as connection:
@@ -107,8 +120,19 @@ def retry_scenario(work_id: str):
 
     def run_generation():
         database.update_job(job["id"], "running", 10)
-        database.update_job(job["id"], "running", 50)
-        scenario, error = generate_scenario(work["prompt"], OLLAMA_URL, OLLAMA_MODEL)
+        story_text, error = generate_story_text(
+            work["prompt"],
+            OLLAMA_URL,
+            OLLAMA_MODEL,
+        )
+        if not error:
+            database.update_job(job["id"], "running", 45)
+            scenario, error = generate_scenario(
+                work["prompt"],
+                OLLAMA_URL,
+                OLLAMA_MODEL,
+                story_text=story_text,
+            )
         if error:
             database.update_job(job["id"], "failed", 100, error)
             with database.connect() as connection:
@@ -184,6 +208,42 @@ def regenerate_panel_image(work_id: str, panel_no: int, seed: int = 2026):
     return {"work": work, "job": job}
 
 
+@app.post("/api/works/{work_id}/dialogue/rewrite")
+def rewrite_work_dialogue(
+    work_id: str,
+    request: DialogueRewriteRequest,
+):
+    work = database.get_work(work_id)
+    if not work or not work.get("scenario_json"):
+        raise HTTPException(status_code=404, detail="Work or scenario not found")
+    pages = work["scenario_json"].get("pages", [])
+    panels = pages[0].get("panels", []) if pages else []
+    if request.panel_no is not None and not 1 <= request.panel_no <= len(panels):
+        raise HTTPException(status_code=404, detail="Panel not found")
+
+    job = database.create_job(work_id, "dialogue")
+    selected = [request.panel_no] if request.panel_no is not None else None
+
+    def run_rewrite():
+        database.update_job(job["id"], "running", 10)
+        try:
+            scenario, _, _ = rewrite_dialogue(
+                work["scenario_json"],
+                list(database.list_panels(work_id)),
+                OLLAMA_URL,
+                os.getenv("VLM_MODEL", "qwen2.5vl:7b"),
+                selected,
+            )
+            database.update_work_scenario(work_id, scenario)
+            _render_saved_work_page(work_id, scenario)
+            database.update_job(job["id"], "done", 100)
+        except Exception as error:
+            database.update_job(job["id"], "failed", 100, str(error))
+
+    job_queue.submit(run_rewrite)
+    return {"job": job}
+
+
 def _queue_panel_image_generation(
     work: dict,
     job: dict,
@@ -230,7 +290,12 @@ def _queue_panel_image_generation(
                 error = result.stderr.strip() or result.stdout.strip()
                 raise RuntimeError(error[-4000:])
 
-            generated = json.loads(result.stdout.strip().splitlines()[-1])
+            generation_result = json.loads(result.stdout.strip().splitlines()[-1])
+            if not isinstance(generation_result, dict):
+                raise RuntimeError("画像生成結果のJSON形式が正しくありません")
+            generated = generation_result.get("panels")
+            if not isinstance(generated, list):
+                raise RuntimeError("画像生成結果にpanelsがありません")
             total_panels = 1 if panel_no is not None else len(generated)
             for completed, panel in enumerate(generated, start=1):
                 database.save_panel(
@@ -245,14 +310,20 @@ def _queue_panel_image_generation(
                     "running",
                     10 + int(completed * 80 / total_panels),
                 )
-            page = database.get_page(work_id, 1)
-            if page:
-                render_generated_page(
-                    work["scenario_json"],
-                    page["template_id"],
-                    database.list_panels(work_id),
-                    Path(page["image_path"]),
-                )
+            scenario = work["scenario_json"]
+            character_designs = generation_result.get("character_designs", [])
+            if character_designs:
+                scenario["character_designs"] = character_designs
+            scenario, _, _ = rewrite_dialogue(
+                scenario,
+                list(database.list_panels(work_id)),
+                OLLAMA_URL,
+                os.getenv("VLM_MODEL", "qwen2.5vl:7b"),
+                [panel["panel_no"] for panel in generated],
+            )
+            database.update_work_scenario(work_id, scenario)
+            database.update_job(job["id"], "running", 95)
+            _render_saved_work_page(work_id, scenario)
             database.update_job(job["id"], "done", 100)
         except Exception as error:
             database.update_job(job["id"], "failed", 100, str(error))
@@ -263,6 +334,24 @@ def _queue_panel_image_generation(
                 pass
 
     job_queue.submit(run_generation)
+
+
+def _render_saved_work_page(work_id: str, scenario: dict) -> dict:
+    page = database.get_page(work_id, 1)
+    panels = scenario.get("pages", [{}])[0].get("panels", [])
+    template_id = page["template_id"] if page else choose_template(len(panels))
+    image_path = (
+        Path(page["image_path"])
+        if page
+        else OUTPUT_DIR / "{}-page-1.png".format(work_id)
+    )
+    render_generated_page(
+        scenario,
+        template_id,
+        list(database.list_panels(work_id)),
+        image_path,
+    )
+    return database.save_page(work_id, 1, template_id, str(image_path))
 
 
 @app.get("/api/works/{work_id}/panels/{panel_no}/image")
@@ -309,6 +398,7 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
         best_total = -1
         best_page_snapshot = None
         best_panel_snapshots = None
+        best_scenario_snapshot = None
 
         for attempt in range(1, max(1, request.max_attempts) + 1):
             database.update_job(
@@ -376,6 +466,9 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 best_total = total
                 best_evaluation = evaluation
                 best_page_snapshot = page_image.read_bytes()
+                best_scenario_snapshot = json.loads(
+                    json.dumps(work["scenario_json"], ensure_ascii=False)
+                )
                 best_panel_snapshots = [
                     (panel, Path(panel["image_path"]).read_bytes())
                     for panel in database.list_panels(work_id)
@@ -425,8 +518,12 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     raise RuntimeError(
                         repaired.stderr.strip() or repaired.stdout.strip()
                     )
-                generated = json.loads(repaired.stdout.strip().splitlines()[-1])
-                for panel in generated:
+                repair_result = json.loads(repaired.stdout.strip().splitlines()[-1])
+                if not isinstance(repair_result, dict) or not isinstance(
+                    repair_result.get("panels"), list
+                ):
+                    raise RuntimeError("画像修正結果のJSON形式が正しくありません")
+                for panel in repair_result["panels"]:
                     database.save_panel(
                         work_id,
                         panel["panel_no"],
@@ -435,18 +532,19 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                         panel["image_path"],
                     )
 
-                render_generated_page(
+                if repair_result.get("character_designs"):
+                    work["scenario_json"]["character_designs"] = repair_result[
+                        "character_designs"
+                    ]
+                work["scenario_json"], _, _ = rewrite_dialogue(
                     work["scenario_json"],
-                    page["template_id"],
-                    database.list_panels(work_id),
-                    page_image,
+                    list(database.list_panels(work_id)),
+                    OLLAMA_URL,
+                    vlm_model,
+                    target_panel_numbers,
                 )
-                database.save_page(
-                    work_id,
-                    1,
-                    page["template_id"],
-                    str(page_image),
-                )
+                database.update_work_scenario(work_id, work["scenario_json"])
+                _render_saved_work_page(work_id, work["scenario_json"])
             except Exception as error:
                 database.update_job(job["id"], "failed", 100, str(error))
                 return
@@ -456,23 +554,29 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 except (NameError, FileNotFoundError):
                     pass
 
-        if best_page_snapshot is not None and best_panel_snapshots is not None:
-                for panel, image_bytes in best_panel_snapshots:
-                    Path(panel["image_path"]).write_bytes(image_bytes)
-                    database.save_panel(
-                        work_id,
-                        panel["panel_no"],
-                        panel["prompt"],
-                        panel["seed"],
-                        panel["image_path"],
-                    )
-                page_image.write_bytes(best_page_snapshot)
-                database.save_page(
+        if (
+            best_page_snapshot is not None
+            and best_panel_snapshots is not None
+            and best_scenario_snapshot is not None
+        ):
+            work["scenario_json"] = best_scenario_snapshot
+            database.update_work_scenario(work_id, best_scenario_snapshot)
+            for panel, image_bytes in best_panel_snapshots:
+                Path(panel["image_path"]).write_bytes(image_bytes)
+                database.save_panel(
                     work_id,
-                    1,
-                    page["template_id"],
-                    str(page_image),
+                    panel["panel_no"],
+                    panel["prompt"],
+                    panel["seed"],
+                    panel["image_path"],
                 )
+            page_image.write_bytes(best_page_snapshot)
+            database.save_page(
+                work_id,
+                1,
+                page["template_id"],
+                str(page_image),
+            )
         database.update_job(
             job["id"],
             "done",
