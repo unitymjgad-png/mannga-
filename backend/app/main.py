@@ -164,7 +164,7 @@ def create_scenario(input_data: ScenarioInput):
 
     def run_generation():
         database.update_job(job["id"], "running", 10)
-        page_count = max(1, min(10, input_data.page_count))
+        page_count = max(1, min(24, input_data.page_count))
         story_text, error = generate_story_text(
             prompt,
             OLLAMA_URL,
@@ -206,7 +206,7 @@ def retry_scenario(work_id: str):
         database.update_job(job["id"], "running", 10)
         page_count = 1
         try:
-            page_count = max(1, min(10, int(str(work.get("format", "1-page")).split("-", 1)[0])))
+            page_count = max(1, min(24, int(str(work.get("format", "1-page")).split("-", 1)[0])))
         except (TypeError, ValueError):
             page_count = 1
         story_text, error = generate_story_text(
@@ -291,7 +291,7 @@ def regenerate_panel_image(work_id: str, panel_no: int, seed: int = 2026):
     if not work or not work.get("scenario_json"):
         raise HTTPException(status_code=404, detail="Work or scenario not found")
     pages = work["scenario_json"].get("pages", [])
-    panels = pages[0].get("panels", []) if pages else []
+    panels = [panel for page in pages for panel in page.get("panels", [])]
     if panel_no < 1 or panel_no > len(panels):
         raise HTTPException(status_code=404, detail="Panel not found")
     job = database.create_job(work_id, "image")
@@ -308,12 +308,23 @@ def rewrite_work_dialogue(
     if not work or not work.get("scenario_json"):
         raise HTTPException(status_code=404, detail="Work or scenario not found")
     pages = work["scenario_json"].get("pages", [])
-    panels = pages[0].get("panels", []) if pages else []
+    page_index = request.page_no - 1
+    if page_index < 0 or page_index >= len(pages):
+        raise HTTPException(status_code=404, detail="Page not found")
+    panels = pages[page_index].get("panels", [])
+    page_offset = sum(
+        len(page.get("panels", []))
+        for page in pages[:page_index]
+    )
     if request.panel_no is not None and not 1 <= request.panel_no <= len(panels):
         raise HTTPException(status_code=404, detail="Panel not found")
 
     job = database.create_job(work_id, "dialogue")
-    selected = [request.panel_no] if request.panel_no is not None else None
+    selected = (
+        [page_offset + request.panel_no]
+        if request.panel_no is not None
+        else list(range(page_offset + 1, page_offset + len(panels) + 1))
+    )
 
     def run_rewrite():
         database.update_job(job["id"], "running", 10)
@@ -326,7 +337,7 @@ def rewrite_work_dialogue(
                 selected,
             )
             database.update_work_scenario(work_id, scenario)
-            _render_saved_work_page(work_id, scenario)
+            _render_saved_work_page(work_id, scenario, request.page_no)
             database.update_job(job["id"], "done", 100)
         except Exception as error:
             database.update_job(job["id"], "failed", 100, str(error))
@@ -375,7 +386,7 @@ def _queue_panel_image_generation(
                 command,
                 capture_output=True,
                 text=True,
-                timeout=900,
+                timeout=21600,
             )
             if result.returncode != 0:
                 error = result.stderr.strip() or result.stdout.strip()
@@ -414,7 +425,23 @@ def _queue_panel_image_generation(
             )
             database.update_work_scenario(work_id, scenario)
             database.update_job(job["id"], "running", 95)
-            _render_saved_work_page(work_id, scenario)
+            page_numbers = (
+                range(1, len(scenario["pages"]) + 1)
+                if panel_no is None
+                else [
+                    page_no
+                    for page_no, page in enumerate(scenario["pages"], start=1)
+                    if sum(
+                        len(item.get("panels", []))
+                        for item in scenario["pages"][:page_no - 1]
+                    ) < panel_no <= sum(
+                        len(item.get("panels", []))
+                        for item in scenario["pages"][:page_no]
+                    )
+                ]
+            )
+            for page_no in page_numbers:
+                _render_saved_work_page(work_id, scenario, page_no)
             database.update_job(job["id"], "done", 100)
         except Exception as error:
             database.update_job(job["id"], "failed", 100, str(error))
@@ -427,22 +454,42 @@ def _queue_panel_image_generation(
     job_queue.submit(run_generation)
 
 
-def _render_saved_work_page(work_id: str, scenario: dict) -> dict:
-    page = database.get_page(work_id, 1)
-    panels = scenario.get("pages", [{}])[0].get("panels", [])
+def _render_saved_work_page(
+    work_id: str,
+    scenario: dict,
+    page_no: int = 1,
+) -> dict:
+    pages = scenario.get("pages", [])
+    page_index = page_no - 1
+    if page_index < 0 or page_index >= len(pages):
+        raise ValueError("Page number is outside the scenario")
+    page = database.get_page(work_id, page_no)
+    panels = pages[page_index].get("panels", [])
     template_id = page["template_id"] if page else choose_template(len(panels))
     image_path = (
         Path(page["image_path"])
         if page
-        else OUTPUT_DIR / "{}-page-1.png".format(work_id)
+        else OUTPUT_DIR / "{}-page-{}.png".format(work_id, page_no)
     )
+    offset = sum(
+        len(item.get("panels", []))
+        for item in pages[:page_index]
+    )
+    page_images = [
+        {
+            **item,
+            "panel_no": item["panel_no"] - offset,
+        }
+        for item in database.list_panels(work_id)
+        if offset < item["panel_no"] <= offset + len(panels)
+    ]
     render_generated_page(
-        scenario,
+        {"title": scenario.get("title", ""), "pages": [pages[page_index]]},
         template_id,
-        list(database.list_panels(work_id)),
+        page_images,
         image_path,
     )
-    return database.save_page(work_id, 1, template_id, str(image_path))
+    return database.save_page(work_id, page_no, template_id, str(image_path))
 
 
 @app.get("/api/works/{work_id}/panels/{panel_no}/image")
@@ -474,7 +521,9 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
     if not work or not work.get("scenario_json"):
         raise HTTPException(status_code=404, detail="Work or scenario not found")
 
-    page = database.get_page(work_id, 1)
+    if request.page_no > len(work["scenario_json"].get("pages", [])):
+        raise HTTPException(status_code=404, detail="Page not found")
+    page = database.get_page(work_id, request.page_no)
     if not page:
         raise HTTPException(status_code=404, detail="Page not found")
 
@@ -498,11 +547,12 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 10 + int((attempt - 1) * 70 / max(1, request.max_attempts)),
             )
             page_image = Path(page["image_path"])
+            scenario_page = work["scenario_json"]["pages"][request.page_no - 1]
             result, error = evaluate_page(
                 page_image,
                 OLLAMA_URL,
                 vlm_model,
-                work["scenario_json"],
+                {"title": work["scenario_json"].get("title", ""), "pages": [scenario_page]},
                 page["template_id"],
             )
             if error:
@@ -523,7 +573,7 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 return
 
             scores = result["scores"]
-            scenario_panels = work["scenario_json"]["pages"][0]["panels"]
+            scenario_panels = scenario_page["panels"]
             failed_panels = [
                 panel_no
                 for panel_no in result["failed_panels"]
@@ -560,9 +610,14 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 best_scenario_snapshot = json.loads(
                     json.dumps(work["scenario_json"], ensure_ascii=False)
                 )
+                panel_offset = sum(
+                    len(item.get("panels", []))
+                    for item in work["scenario_json"]["pages"][:request.page_no - 1]
+                )
                 best_panel_snapshots = [
                     (panel, Path(panel["image_path"]).read_bytes())
                     for panel in database.list_panels(work_id)
+                    if panel_offset < panel["panel_no"] <= panel_offset + len(scenario_panels)
                 ]
 
             if passed:
@@ -583,10 +638,14 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     work_path = work_file.name
 
                 output_dir = OUTPUT_DIR / "works" / work_id
-                target_panel_numbers = panels_to_regenerate(
+                local_panel_numbers = panels_to_regenerate(
                     failed_panels,
                     len(scenario_panels),
                 )
+                target_panel_numbers = [
+                    panel_offset + panel_no
+                    for panel_no in local_panel_numbers
+                ]
                 command = [
                     str(python_path),
                     str(script_path),
@@ -635,7 +694,7 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     target_panel_numbers,
                 )
                 database.update_work_scenario(work_id, work["scenario_json"])
-                _render_saved_work_page(work_id, work["scenario_json"])
+                _render_saved_work_page(work_id, work["scenario_json"], request.page_no)
             except Exception as error:
                 database.update_job(job["id"], "failed", 100, str(error))
                 return
@@ -664,7 +723,7 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
             page_image.write_bytes(best_page_snapshot)
             database.save_page(
                 work_id,
-                1,
+                request.page_no,
                 page["template_id"],
                 str(page_image),
             )
@@ -676,7 +735,11 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
         )
 
     job_queue.submit(run_evaluation)
-    return {"job": job, "max_attempts": request.max_attempts}
+    return {
+        "job": job,
+        "max_attempts": request.max_attempts,
+        "page_no": request.page_no,
+    }
 
 
 @app.get("/api/layout/templates")

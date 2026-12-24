@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from backend.app.models import Scenario
+from backend.app.models import Scenario, ScenarioInput
 from backend.app.scenario import (
     ScenarioGenerationError,
     clean_and_parse,
@@ -95,6 +95,20 @@ def test_generated_scenario_rejects_four_panels_and_repeated_compositions():
     scenario["pages"][0]["panels"][1]["composition"] = "wide_shot"
     with pytest.raises(ScenarioGenerationError, match="隣り合う"):
         validate_generated_scenario(scenario)
+
+
+def test_scenario_model_accepts_the_24_page_target_and_rejects_more():
+    page = _generated_scenario()["pages"][0]
+    scenario = {"title": "長編", "pages": [page for _ in range(24)]}
+    request = ScenarioInput(
+        genre="冒険",
+        page_count=24,
+        synopsis="長編のテスト",
+    )
+    assert request.page_count == 24
+    assert len(Scenario.parse_obj(scenario).pages) == 24
+    with pytest.raises(ScenarioGenerationError, match="1〜24"):
+        validate_generated_scenario({**scenario, "pages": scenario["pages"] + [page]})
 
 
 def test_generated_scenario_requires_size_effect_and_composition_fields():

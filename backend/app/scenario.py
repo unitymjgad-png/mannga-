@@ -143,8 +143,8 @@ def clean_and_parse(raw: str) -> Dict:
 
 def validate_generated_scenario(data: Dict) -> None:
     pages = data.get("pages")
-    if not isinstance(pages, list) or not 1 <= len(pages) <= 10:
-        raise ScenarioGenerationError("ページ数は1〜10で指定してください")
+    if not isinstance(pages, list) or not 1 <= len(pages) <= 24:
+        raise ScenarioGenerationError("ページ数は1〜24で指定してください")
 
     required_fields = {
         "size",
@@ -232,7 +232,7 @@ def generate_story_text(
         page_count,
         300 if page_count == 1 else min(300 * page_count, 1800),
         3,
-        5 * page_count,
+        5,
     )
     try:
         response = requests.post(
@@ -244,7 +244,7 @@ def generate_story_text(
                 "keep_alive": 0,
                 "options": {"temperature": 0.7},
             },
-            timeout=timeout,
+            timeout=max(timeout, min(1800, timeout * page_count)),
         )
         response.raise_for_status()
         data = response.json()
@@ -275,7 +275,10 @@ def generate_scenario(
         "stream": False,
         "format": "json",
         "keep_alive": 0,
-        "options": {"temperature": 0.7},
+        "options": {
+            "temperature": 0.7,
+            "num_predict": min(16384, max(4096, page_count * 512)),
+        },
     }
 
     last_error = None
@@ -294,7 +297,7 @@ def generate_scenario(
             response = requests.post(
                 ollama_url.rstrip("/") + "/api/generate",
                 json=payload,
-                timeout=timeout,
+                timeout=max(timeout, min(1800, timeout * page_count)),
             )
             response.raise_for_status()
             data = response.json()

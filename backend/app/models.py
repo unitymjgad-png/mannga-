@@ -15,7 +15,7 @@ class ScenarioInput(BaseModel):
     genre: str
     mood: str = ""
     format: str = "1-page"
-    page_count: int = Field(default=1, ge=1, le=10)
+    page_count: int = Field(default=1, ge=1, le=24)
     ending: str = ""
     characters: List[CharacterAttributes] = Field(default_factory=list)
     synopsis: str
@@ -97,7 +97,7 @@ class Page(BaseModel):
 
 class Scenario(BaseModel):
     title: str
-    pages: List[Page] = Field(min_items=1, max_items=10)
+    pages: List[Page] = Field(min_items=1, max_items=24)
     story_text: str = ""
     character_designs: List[CharacterDesign] = Field(default_factory=list)
 
@@ -113,6 +113,7 @@ class LayoutRequest(BaseModel):
 
 class DialogueRewriteRequest(BaseModel):
     panel_no: Optional[int] = None
+    page_no: int = Field(default=1, ge=1, le=24)
 
 
 class EvaluationRequest(BaseModel):
@@ -126,6 +127,7 @@ class EvaluationRequest(BaseModel):
         }
     )
     max_attempts: int = 3
+    page_no: int = Field(default=1, ge=1, le=24)
 
 
 class SettingsConfig(BaseModel):

@@ -537,7 +537,7 @@ async function pollJob(jobId, label, estimateSeconds) {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const data = new FormData(form);
-  const pageCount = Math.max(1, Math.min(10, Number(data.get("page_count")) || 1));
+  const pageCount = Math.max(1, Math.min(24, Number(data.get("page_count")) || 1));
   currentPageNo = 1;
   const body = {
     genre: data.get("genre"),
@@ -567,7 +567,7 @@ form.addEventListener("submit", async event => {
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
     currentWorkId = result.work.id;
-    const job = await pollJob(result.job.id, "シナリオ生成", 60);
+    const job = await pollJob(result.job.id, "シナリオ生成", 60 + pageCount * 20);
     if (job.status === "failed") throw new Error(job.error || "シナリオ生成に失敗しました");
     const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
     const work = await workResponse.json();
@@ -694,7 +694,7 @@ rewriteDialogueButton.addEventListener("click", async () => {
       {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({}),
+        body: JSON.stringify({page_no: currentPageNo}),
       },
     );
     if (!response.ok) throw new Error(await response.text());
@@ -732,6 +732,7 @@ evaluateButton.addEventListener("click", async () => {
       body: JSON.stringify({
         thresholds: currentSettings.thresholds,
         max_attempts: currentSettings.max_attempts,
+        page_no: currentPageNo,
       }),
     });
     if (!response.ok) throw new Error(await response.text());
