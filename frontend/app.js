@@ -3,6 +3,7 @@ let currentWorkId = null;
 let currentScenario = null;
 let currentPanelImages = [];
 let currentPageNo = 1;
+let currentSettings = null;
 
 const form = document.querySelector("#create-form");
 const status = document.querySelector("#status");
@@ -33,6 +34,11 @@ const historyGenre = document.querySelector("#history-genre");
 const historyDate = document.querySelector("#history-date");
 const pageSelect = document.querySelector("#page-select");
 const pageControl = document.querySelector("#page-control");
+const settingsButton = document.querySelector("#settings-button");
+const settingsDialog = document.querySelector("#settings-dialog");
+const settingsForm = document.querySelector("#settings-form");
+const settingsCloseButton = document.querySelector("#settings-close-button");
+const settingsResetButton = document.querySelector("#settings-reset-button");
 let historyWorks = [];
 
 pageSelect.addEventListener("change", () => {
@@ -719,18 +725,13 @@ evaluateButton.addEventListener("click", async () => {
   status.textContent = "再構成を採点しています";
   try {
     await persistCurrentScenario();
+    if (!currentSettings) await loadSettings();
     const response = await fetch(`${API}/api/works/${currentWorkId}/evaluate`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
-        thresholds: {
-          "顔の一貫性": 70,
-          "手・体の崩れ": 70,
-          "吹き出しの被り": 80,
-          "読み順": 90,
-          "話のつながり": 60,
-        },
-        max_attempts: 3,
+        thresholds: currentSettings.thresholds,
+        max_attempts: currentSettings.max_attempts,
       }),
     });
     if (!response.ok) throw new Error(await response.text());
@@ -771,4 +772,94 @@ historySearch.addEventListener("input", renderHistory);
 historyGenre.addEventListener("change", renderHistory);
 historyDate.addEventListener("change", renderHistory);
 document.querySelector("#refresh-history").addEventListener("click", refreshHistory);
+
+function fillSettingsForm(settings) {
+  settingsForm.elements.ollama_url.value = settings.ollama_url;
+  settingsForm.elements.llm_model.value = settings.llm_model;
+  settingsForm.elements.vlm_model.value = settings.vlm_model;
+  settingsForm.elements.image_model.value = settings.image_model;
+  settingsForm.elements.face_model.value = settings.face_model;
+  settingsForm.elements.face_confidence.value = settings.face_confidence;
+  settingsForm.elements.max_attempts.value = settings.max_attempts;
+  settingsForm.elements.threshold_face.value = settings.thresholds["顔の一貫性"];
+  settingsForm.elements.threshold_body.value = settings.thresholds["手・体の崩れ"];
+  settingsForm.elements.threshold_bubble.value = settings.thresholds["吹き出しの被り"];
+  settingsForm.elements.threshold_reading.value = settings.thresholds["読み順"];
+  settingsForm.elements.threshold_story.value = settings.thresholds["話のつながり"];
+}
+
+async function loadSettings() {
+  const response = await fetch(`${API}/api/settings`);
+  if (!response.ok) throw new Error(await response.text());
+  currentSettings = await response.json();
+  fillSettingsForm(currentSettings);
+  return currentSettings;
+}
+
+settingsButton.addEventListener("click", async () => {
+  try {
+    await loadSettings();
+    settingsDialog.showModal();
+  } catch (error) {
+    status.textContent = `設定を読み込めませんでした: ${error.message}`;
+  }
+});
+
+settingsCloseButton.addEventListener("click", () => settingsDialog.close());
+
+settingsResetButton.addEventListener("click", () => {
+  fillSettingsForm({
+    ollama_url: "http://127.0.0.1:11434",
+    llm_model: "qwen3:14b",
+    vlm_model: "qwen2.5vl:7b",
+    image_model: "/Users/an/workspace/ComfyUI/models/checkpoints/illustriousXL_v01.safetensors",
+    face_model: "/Users/an/workspace/models/yolov8x6_animeface.pt",
+    face_confidence: 0.5,
+    max_attempts: 3,
+    thresholds: {
+      "顔の一貫性": 70,
+      "手・体の崩れ": 70,
+      "吹き出しの被り": 80,
+      "読み順": 90,
+      "話のつながり": 60,
+    },
+  });
+});
+
+settingsForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const data = new FormData(settingsForm);
+  const thresholds = {
+    "顔の一貫性": Number(data.get("threshold_face")),
+    "手・体の崩れ": Number(data.get("threshold_body")),
+    "吹き出しの被り": Number(data.get("threshold_bubble")),
+    "読み順": Number(data.get("threshold_reading")),
+    "話のつながり": Number(data.get("threshold_story")),
+  };
+  const nextSettings = {
+    ollama_url: data.get("ollama_url").trim(),
+    llm_model: data.get("llm_model").trim(),
+    vlm_model: data.get("vlm_model").trim(),
+    image_model: data.get("image_model").trim(),
+    face_model: data.get("face_model").trim(),
+    face_confidence: Number(data.get("face_confidence")),
+    max_attempts: Number(data.get("max_attempts")),
+    thresholds,
+  };
+  try {
+    const response = await fetch(`${API}/api/settings`, {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(nextSettings),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    currentSettings = await response.json();
+    fillSettingsForm(currentSettings);
+    settingsDialog.close();
+    status.textContent = "設定を保存しました";
+  } catch (error) {
+    status.textContent = `設定を保存できませんでした: ${error.message}`;
+  }
+});
+
 refreshHistory();

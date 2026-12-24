@@ -422,30 +422,57 @@ def choose_dialogue_position(
     return min(candidates, key=overlap_score)
 
 
+_ANIMEFACE_MODEL = None
+_ANIMEFACE_MODEL_PATH = ""
+
+
 def detect_face_boxes(image: Image.Image) -> list:
+    global _ANIMEFACE_MODEL
+    global _ANIMEFACE_MODEL_PATH
+    import os
     try:
-        import mediapipe as mp
-        import numpy as np
+        from ultralytics import YOLO
     except ImportError as error:
         raise RuntimeError(
-            "顔検出にはMediaPipeが必要です。backend/requirements.txtの依存関係をインストールしてください。"
+            "顔検出にはUltralyticsが必要です。backend/requirements.txtの依存関係をインストールしてください。"
         ) from error
 
-    rgb_image = np.asarray(image.convert("RGB"))
-    with mp.solutions.face_detection.FaceDetection(
-        model_selection=0,
-        min_detection_confidence=0.5,
-    ) as detector:
-        result = detector.process(rgb_image)
+    model_path = os.getenv(
+        "MANGA_FACE_MODEL",
+        "/Users/an/workspace/models/yolov8x6_animeface.pt",
+    )
+    if not Path(model_path).is_file():
+        raise RuntimeError(
+            "アニメ顔検出モデルが見つかりません: {} "
+            "(MANGA_FACE_MODELでパスを指定できます)"
+            .format(model_path)
+        )
 
+    if _ANIMEFACE_MODEL is None or _ANIMEFACE_MODEL_PATH != model_path:
+        _ANIMEFACE_MODEL = YOLO(model_path)
+        _ANIMEFACE_MODEL_PATH = model_path
+    model = _ANIMEFACE_MODEL
+    confidence = float(os.getenv("MANGA_FACE_CONFIDENCE", "0.50"))
+    results = model.predict(
+        source=image,
+        conf=confidence,
+        verbose=False,
+    )
     boxes = []
-    for detection in result.detections or []:
-        box = detection.location_data.relative_bounding_box
-        left = max(0.0, box.xmin)
-        top = max(0.0, box.ymin)
-        right = min(1.0, box.xmin + box.width)
-        bottom = min(1.0, box.ymin + box.height)
-        boxes.append((left, top, right, bottom))
+    width, height = image.size
+    for result in results:
+        if result.boxes is None:
+            continue
+        for box in result.boxes.xyxy.cpu().tolist():
+            left, top, right, bottom = box
+            boxes.append(
+                (
+                    max(0.0, left / width),
+                    max(0.0, top / height),
+                    min(1.0, right / width),
+                    min(1.0, bottom / height),
+                )
+            )
     return boxes
 
 

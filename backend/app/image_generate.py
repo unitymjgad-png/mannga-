@@ -171,7 +171,7 @@ def translate_work_for_images(
         "Input: " + json.dumps(source, ensure_ascii=False)
     )
     ollama_url = ollama_url or os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-    model = model or os.getenv("OLLAMA_MODEL", "qwen2.5:14b")
+    model = model or os.getenv("OLLAMA_MODEL", "qwen3:14b")
     translated = _request_translation_json(prompt, ollama_url, model)
 
     returned_cast = translated.get("cast", [])
@@ -341,7 +341,7 @@ def generate_images_cli():
     args = parser.parse_args()
 
     import torch
-    from diffusers import ModularPipeline
+    from diffusers import StableDiffusionXLPipeline
 
     with open(args.work_json, "r", encoding="utf-8") as handle:
         work = json.load(handle)
@@ -354,8 +354,11 @@ def generate_images_cli():
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    model_path = "/Users/an/workspace/Anima-Base-v1.0-Diffusers"
-    lora_path = "/Users/an/workspace/ComfyUI/models/loras/V1.safetensors"
+    model_path = os.getenv(
+        "MANGA_IMAGE_MODEL",
+        "/Users/an/workspace/ComfyUI/models/checkpoints/illustriousXL_v01.safetensors",
+    )
+    lora_path = os.getenv("MANGA_LORA_PATH", "")
     lora_weight = float(os.getenv("MANGA_LORA_WEIGHT", "0"))
     if not 0.0 <= lora_weight <= 1.0:
         raise ValueError("MANGA_LORA_WEIGHTは0から1の範囲で指定してください")
@@ -365,12 +368,24 @@ def generate_images_cli():
     generator = None
     output = None
     try:
-        pipeline = ModularPipeline.from_pretrained(model_path)
-        pipeline.load_components(dtype=torch.bfloat16)
+        model_path_obj = Path(model_path)
+        if model_path_obj.is_file() and model_path_obj.suffix.lower() in {".safetensors", ".ckpt"}:
+            pipeline = StableDiffusionXLPipeline.from_single_file(
+                str(model_path_obj),
+                torch_dtype=torch.bfloat16,
+            )
+        else:
+            pipeline = StableDiffusionXLPipeline.from_pretrained(
+                model_path,
+                torch_dtype=torch.bfloat16,
+                use_safetensors=True,
+            )
         if lora_weight > 0:
+            if not lora_path:
+                raise ValueError("LoRAを有効にする場合はMANGA_LORA_PATHを指定してください")
             pipeline.load_lora_weights(lora_path, adapter_name="yumi")
             pipeline.set_adapters(["yumi"], adapter_weights=[lora_weight])
-        pipeline.guider.guidance_scale = 4.5
+        pipeline.guidance_scale = 4.5
         pipeline.to("mps")
 
         for panel_no, panel in panels:

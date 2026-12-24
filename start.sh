@@ -41,7 +41,7 @@ echo "漫画メーカーを起動しています..."
 (
   cd "$ROOT_DIR"
   OLLAMA_URL="$OLLAMA_URL" \
-    OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:14b}" \
+    OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3:14b}" \
     VLM_MODEL="${VLM_MODEL:-qwen2.5vl:7b}" \
     "$PYTHON" -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ) &

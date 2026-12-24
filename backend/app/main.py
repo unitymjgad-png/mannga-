@@ -19,6 +19,7 @@ from .models import (
     DialogueRewriteRequest,
     LayoutRequest,
     ScenarioInput,
+    SettingsConfig,
     WorkUpdate,
 )
 from .models import EvaluationRequest
@@ -38,8 +39,44 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data"
 DATABASE_PATH = DATA_DIR / "manga.db"
 OUTPUT_DIR = ROOT / "output"
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:14b")
+SETTINGS_PATH = DATA_DIR / "settings.json"
+
+DEFAULT_SETTINGS = SettingsConfig(
+    ollama_url=os.getenv("OLLAMA_URL", "http://127.0.0.1:11434"),
+    llm_model=os.getenv("OLLAMA_MODEL", "qwen3:14b"),
+    vlm_model=os.getenv("VLM_MODEL", "qwen2.5vl:7b"),
+    image_model=os.getenv(
+        "MANGA_IMAGE_MODEL",
+        "/Users/an/workspace/ComfyUI/models/checkpoints/illustriousXL_v01.safetensors",
+    ),
+    face_model=os.getenv(
+        "MANGA_FACE_MODEL",
+        "/Users/an/workspace/models/yolov8x6_animeface.pt",
+    ),
+)
+
+
+def load_settings() -> SettingsConfig:
+    if not SETTINGS_PATH.exists():
+        return DEFAULT_SETTINGS
+    try:
+        stored = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        if not isinstance(stored, dict):
+            return DEFAULT_SETTINGS
+        return SettingsConfig(**{**DEFAULT_SETTINGS.dict(), **stored})
+    except (json.JSONDecodeError, OSError, ValueError):
+        return DEFAULT_SETTINGS
+
+
+RUNTIME_SETTINGS = load_settings()
+OLLAMA_URL = RUNTIME_SETTINGS.ollama_url
+OLLAMA_MODEL = RUNTIME_SETTINGS.llm_model
+os.environ["OLLAMA_URL"] = OLLAMA_URL
+os.environ["OLLAMA_MODEL"] = OLLAMA_MODEL
+os.environ["VLM_MODEL"] = RUNTIME_SETTINGS.vlm_model
+os.environ["MANGA_IMAGE_MODEL"] = RUNTIME_SETTINGS.image_model
+os.environ["MANGA_FACE_MODEL"] = RUNTIME_SETTINGS.face_model
+os.environ["MANGA_FACE_CONFIDENCE"] = str(RUNTIME_SETTINGS.face_confidence)
 
 database = Database(DATABASE_PATH)
 job_queue = SerialJobQueue()
@@ -77,6 +114,46 @@ def health():
         "ollama_model": OLLAMA_MODEL,
         "database": str(DATABASE_PATH),
     }
+
+
+@app.get("/api/settings")
+def get_settings():
+    return RUNTIME_SETTINGS.dict()
+
+
+@app.put("/api/settings")
+def update_settings(request: SettingsConfig):
+    global RUNTIME_SETTINGS, OLLAMA_URL, OLLAMA_MODEL
+    threshold_keys = [
+        "顔の一貫性",
+        "手・体の崩れ",
+        "吹き出しの被り",
+        "読み順",
+        "話のつながり",
+    ]
+    normalized_thresholds = {}
+    for key in threshold_keys:
+        value = request.thresholds.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
+            raise HTTPException(status_code=422, detail=f"{key}は0〜100の整数で指定してください")
+        normalized_thresholds[key] = value
+
+    RUNTIME_SETTINGS = request.copy(update={"thresholds": normalized_thresholds})
+    OLLAMA_URL = RUNTIME_SETTINGS.ollama_url.rstrip("/")
+    OLLAMA_MODEL = RUNTIME_SETTINGS.llm_model
+    os.environ["OLLAMA_URL"] = OLLAMA_URL
+    os.environ["OLLAMA_MODEL"] = OLLAMA_MODEL
+    os.environ["VLM_MODEL"] = RUNTIME_SETTINGS.vlm_model
+    os.environ["MANGA_IMAGE_MODEL"] = RUNTIME_SETTINGS.image_model
+    os.environ["MANGA_FACE_MODEL"] = RUNTIME_SETTINGS.face_model
+    os.environ["MANGA_FACE_CONFIDENCE"] = str(RUNTIME_SETTINGS.face_confidence)
+
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_PATH.write_text(
+        json.dumps(RUNTIME_SETTINGS.dict(), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return RUNTIME_SETTINGS.dict()
 
 
 @app.post("/api/scenario/generate")

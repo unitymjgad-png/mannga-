@@ -154,6 +154,15 @@ input:focus, select:focus, textarea:focus { border-color: #77776f; box-shadow: 0
 .json-details { margin-top: 10px; }
 .json-details summary { font-size: 11px; cursor: pointer; }
 #scenario { max-height: 260px; overflow: auto; background: #efefe8; padding: 10px; font-size: 9px; }
+.settings-dialog { width: min(720px, calc(100vw - 28px)); border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--panel); color: var(--ink); box-shadow: 0 24px 80px rgba(23,23,20,.24); }
+.settings-dialog::backdrop { background: rgba(23,23,20,.35); }
+.settings-dialog form { padding: 20px; }
+.settings-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 14px; }
+.settings-heading h2 { margin: 4px 0 0; font-size: 18px; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.thresholds { margin: 16px 0 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.thresholds legend { padding: 0 6px; color: #55564f; font-size: 11px; font-weight: 800; }
+.settings-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 @media (max-width: 1100px) {
   .studio { grid-template-columns: 280px minmax(380px, 1fr); }
@@ -170,4 +179,5 @@ input:focus, select:focus, textarea:focus { border-color: #77776f; box-shadow: 0
   .right-panel { display: block; border: 0; border-top: 1px solid var(--line); }
   .canvas-area { min-height: 520px; padding: 16px; }
   .canvas-stage { width: min(430px, 92%); }
+  .settings-grid { grid-template-columns: 1fr; }
 }

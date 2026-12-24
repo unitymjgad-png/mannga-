@@ -143,7 +143,7 @@ def test_scenario_generation_unloads_ollama_model_after_request(monkeypatch):
     generated, error = generate_scenario(
         "日常漫画",
         "http://localhost:11434",
-        "qwen2.5:14b",
+        "qwen3:14b",
         story_text="猫が忘れ物を見つけ、最後に飼い主を助ける物語。",
     )
 
@@ -172,7 +172,7 @@ def test_story_text_generation_is_plain_text_and_unloads_model(monkeypatch):
     story_text, error = generate_story_text(
         "猫が飼い主を助ける",
         "http://localhost:11434",
-        "qwen2.5:14b",
+        "qwen3:14b",
     )
 
     assert error is None

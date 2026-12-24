@@ -15,6 +15,7 @@
     </a>
     <div class="top-actions">
       <span id="status" class="status" aria-live="polite">作品を生成してください</span>
+      <button id="settings-button" class="button ghost" type="button">設定</button>
       <button id="dataset-button" class="button ghost" type="button">学習データ</button>
       <button id="download-button" class="button primary" type="button" disabled>
         <span aria-hidden="true">↓</span> PNGで保存
@@ -166,6 +167,68 @@
       </details>
     </aside>
   </main>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form id="settings-form">
+      <div class="settings-heading">
+        <div>
+          <span class="eyebrow">CONFIG</span>
+          <h2>モデル・採点設定</h2>
+        </div>
+        <button id="settings-close-button" class="icon-button" type="button" aria-label="閉じる">×</button>
+      </div>
+
+      <div class="settings-grid">
+        <label>Ollama接続先
+          <input name="ollama_url" type="url" required>
+        </label>
+        <label>文章モデル（LLM）
+          <input name="llm_model" required>
+        </label>
+        <label>VLMモデル
+          <input name="vlm_model" required>
+        </label>
+        <label>画像モデル
+          <input name="image_model" required>
+        </label>
+        <label>顔検出モデル
+          <input name="face_model" required>
+        </label>
+        <label>顔検出しきい値
+          <input name="face_confidence" type="number" min="0" max="1" step="0.01" required>
+        </label>
+        <label>再修正回数の上限
+          <input name="max_attempts" type="number" min="1" max="10" required>
+        </label>
+      </div>
+
+      <fieldset class="thresholds">
+        <legend>採点基準（0〜100）</legend>
+        <div class="settings-grid">
+          <label>顔の一貫性
+            <input name="threshold_face" type="number" min="0" max="100" required>
+          </label>
+          <label>手・体の崩れ
+            <input name="threshold_body" type="number" min="0" max="100" required>
+          </label>
+          <label>吹き出しの被り
+            <input name="threshold_bubble" type="number" min="0" max="100" required>
+          </label>
+          <label>読み順
+            <input name="threshold_reading" type="number" min="0" max="100" required>
+          </label>
+          <label>話のつながり
+            <input name="threshold_story" type="number" min="0" max="100" required>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="settings-actions">
+        <button id="settings-reset-button" class="button ghost" type="button">既定値に戻す</button>
+        <button class="button primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/app/app.js"></script>
 </body>

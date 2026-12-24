@@ -126,3 +126,22 @@ class EvaluationRequest(BaseModel):
         }
     )
     max_attempts: int = 3
+
+
+class SettingsConfig(BaseModel):
+    ollama_url: str = "http://127.0.0.1:11434"
+    llm_model: str = "qwen3:14b"
+    vlm_model: str = "qwen2.5vl:7b"
+    image_model: str = "/Users/an/workspace/ComfyUI/models/checkpoints/illustriousXL_v01.safetensors"
+    face_model: str = "/Users/an/workspace/models/yolov8x6_animeface.pt"
+    face_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    thresholds: dict = Field(
+        default_factory=lambda: {
+            "顔の一貫性": 70,
+            "手・体の崩れ": 70,
+            "吹き出しの被り": 80,
+            "読み順": 90,
+            "話のつながり": 60,
+        }
+    )
