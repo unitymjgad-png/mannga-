@@ -69,6 +69,17 @@ textarea { padding: 10px; resize: vertical; line-height: 1.7; }
 input:focus, select:focus, textarea:focus { border-color: #77776f; box-shadow: 0 0 0 3px rgba(23,23,20,.06); }
 .create-form > label { margin-top: 12px; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.character-approval { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #f9f9f5; }
+.character-approval[hidden] { display: none; }
+.character-approval h2 { margin: 3px 0 0; font-size: 14px; }
+.character-help { margin: 8px 0 10px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.character-cards { display: grid; gap: 9px; }
+.character-card { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.character-card h3 { margin: 0 0 5px; font-size: 12px; }
+.character-card label { margin-top: 7px; }
+.character-card input, .character-card textarea { font-size: 11px; }
+.character-card textarea { min-height: 60px; }
+.character-actions { display: grid; gap: 7px; margin-top: 12px; }
 
 .button {
   min-height: 40px; border: 1px solid transparent; border-radius: 8px;

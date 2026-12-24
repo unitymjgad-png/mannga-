@@ -5,6 +5,7 @@ from typing import Dict, Optional, Tuple
 import requests
 
 from .models import Scenario
+from .models import CharacterAttributes, CharacterConceptRequest
 
 
 class ScenarioGenerationError(Exception):
@@ -28,14 +29,18 @@ def build_prompt(input_data: Dict) -> str:
     characters = input_data.get("characters", [])
     character_lines = []
     for character in characters:
-        role = "主人公" if character.get("role") == "protagonist" else "相手役"
+        role = character.get("role_label") or (
+            "主人公" if character.get("role") == "protagonist" else "相手役"
+        )
         character_lines.append(
-            "{}: 年齢層={}, 髪型={}, 服装={}, 性格={}".format(
+            "{}「{}」: 年齢層={}, 髪型={}, 服装={}, 性格={}, 固定外見={}".format(
                 role,
+                character.get("name", ""),
                 character.get("age_group", ""),
                 character.get("hairstyle", ""),
                 character.get("clothing", ""),
                 character.get("personality", ""),
+                character.get("visual_design", ""),
             )
         )
 
@@ -56,6 +61,92 @@ def build_prompt(input_data: Dict) -> str:
         characters="\n".join(character_lines) or "なし",
         synopsis=input_data["synopsis"],
     )
+
+
+def generate_character_concepts(
+    request: CharacterConceptRequest,
+    ollama_url: str,
+    model: str,
+    timeout: int = 120,
+) -> Tuple[list, Optional[str]]:
+    previous = [
+        {
+            "name": item.name,
+            "role_label": item.role_label,
+            "visual_design": item.visual_design,
+        }
+        for item in request.previous_characters
+    ]
+    prompt = (
+        "あなたは漫画のキャラクターデザイナーです。入力された作品のあらすじに合う"
+        "主要人物を2人だけ提案してください。1人目は主人公(role=protagonist)、"
+        "2人目は相手役(role=other)です。相手役はジャンルに応じてヒロインまたは相棒とし、"
+        "恋愛要素がない作品に恋愛関係を勝手に加えないでください。"
+        "2人の名前と外見を明確に区別し、24ページを通じて描き分けやすい具体的な髪型・髪色・"
+        "目の色・服装などをvisual_designにまとめます。性格と年齢層も設定します。"
+        "以前の案が提示された場合は、名前とデザインを重複させず別案を出してください。"
+        "既存作品のキャラクターを模倣せず、独自の人物にしてください。"
+        "JSONだけを返し、形式は "
+        '{"characters":[{"name":"名前","role":"protagonist","role_label":"主人公",'
+        '"age_group":"年齢層","hairstyle":"髪型・髪色","clothing":"服装",'
+        '"personality":"性格","visual_design":"画像生成で固定する外見の説明"},'
+        '{"name":"名前","role":"other","role_label":"相棒またはヒロイン",'
+        '"age_group":"年齢層","hairstyle":"髪型・髪色","clothing":"服装",'
+        '"personality":"性格","visual_design":"画像生成で固定する外見の説明"}]}\n'
+        "作品情報: "
+        + json.dumps(
+            {
+                "genre": request.genre,
+                "mood": request.mood,
+                "ending": request.ending,
+                "page_count": request.page_count,
+                "synopsis": request.synopsis,
+                "previous_characters": previous,
+            },
+            ensure_ascii=False,
+        )
+    )
+    try:
+        response = requests.post(
+            ollama_url.rstrip("/") + "/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "stream": False,
+                "format": "json",
+                "keep_alive": 0,
+                "options": {"temperature": 0.7},
+            },
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        body = response.json()
+        if not isinstance(body, dict):
+            raise ValueError("キャラクター案の応答形式が正しくありません")
+        parsed = clean_and_parse(body.get("response", ""))
+        raw_characters = parsed.get("characters")
+        if not isinstance(raw_characters, list) or len(raw_characters) != 2:
+            raise ValueError("キャラクター案は主人公と相手役の2人にしてください")
+        characters = [
+            CharacterAttributes.parse_obj(item)
+            for item in raw_characters
+        ]
+        if (
+            [item.role for item in characters] != ["protagonist", "other"]
+            or any(
+                not getattr(item, field).strip()
+                for item in characters
+                for field in ("name", "role_label", "age_group", "hairstyle",
+                              "clothing", "personality", "visual_design")
+            )
+            or len({item.name.strip() for item in characters}) != 2
+        ):
+            raise ValueError("キャラクター案の必須項目または役割が正しくありません")
+        return [item.dict() for item in characters], None
+    except requests.RequestException as error:
+        return [], "キャラクター案の生成でOllamaに接続できません: {}".format(error)
+    except (json.JSONDecodeError, ScenarioGenerationError, TypeError, ValueError) as error:
+        return [], "キャラクター案が正しくありません: {}".format(error)
 
 
 def build_generation_prompt(prompt: str, story_text: str = "", page_count: int = 1) -> str:
@@ -85,6 +176,8 @@ def build_generation_prompt(prompt: str, story_text: str = "", page_count: int =
         "全panelにsize, effect, composition, scene, characters, action, expression, draft_dialogue, dialogue, dialogue_manual, sfxを必ず含めます。\n"
         "draft_dialogueは絵を描くための仮の意図・要旨を示す短いセリフです。確定稿にせず、dialogueは必ず空配列、dialogue_manualはfalseにします。\n"
         "sizeはnormalまたはlarge、effectはnone、breakout、bleedのいずれかです。\n"
+        "入力のキャラ属性に名前がある場合は、名前を変更せずcharacters配列で完全一致させ、"
+        "性格・年齢層・外見設定を全ページで維持してください。\n"
         "compositionはwide_shot, medium_shot, close_up_eyes, low_angle, high_angle, action_blur, over_shoulder, dutch_angle, detailから選び、隣り合うコマで同じ値を使いません。\n"
         "1〜2コマ目は状況提示、3〜4コマ目は会話や緊張の積み上げ、終盤は動作・感情の山場、最後はオチまたは余韻にします。\n"
         "5コマ構成は5コマ目に山場と結末をまとめ、6コマ構成は5コマ目を山場・6コマ目を結末、7コマ構成は5〜6コマ目を山場・7コマ目を結末にします。\n"

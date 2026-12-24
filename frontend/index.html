@@ -66,10 +66,26 @@
         </label>
         <button class="button generate" type="submit">
           <span class="spark" aria-hidden="true">✦</span>
-          シナリオを生成
+          キャラクター案を作る
           <span aria-hidden="true">→</span>
         </button>
       </form>
+
+      <section id="character-approval" class="character-approval" hidden>
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">CAST DESIGN</span>
+            <h2>登場人物の確認</h2>
+          </div>
+        </div>
+        <p class="character-help">名前・性格・外見を確認してください。確定した設定は全ページのシナリオと画像生成で使います。</p>
+        <div id="character-cards" class="character-cards"></div>
+        <div class="character-actions">
+          <button id="regenerate-characters" class="button ghost" type="button">別の案を作る</button>
+          <button id="auto-approve-characters" class="button ghost" type="button">AI案をそのまま採用</button>
+          <button id="approve-characters" class="button primary" type="button">確認してシナリオ生成</button>
+        </div>
+      </section>
 
       <section class="progress-card" aria-label="生成進捗">
         <div class="progress-top">

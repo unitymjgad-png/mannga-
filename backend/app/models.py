@@ -5,10 +5,22 @@ from pydantic import BaseModel, Field, validator
 
 class CharacterAttributes(BaseModel):
     role: Literal["protagonist", "other"]
+    name: str = ""
+    role_label: str = ""
     age_group: str = ""
     hairstyle: str = ""
     clothing: str = ""
     personality: str = ""
+    visual_design: str = ""
+
+
+class CharacterConceptRequest(BaseModel):
+    genre: str
+    mood: str = ""
+    ending: str = ""
+    page_count: int = Field(default=1, ge=1, le=24)
+    synopsis: str
+    previous_characters: List[CharacterAttributes] = Field(default_factory=list)
 
 
 class ScenarioInput(BaseModel):

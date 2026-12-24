@@ -151,6 +151,8 @@ def translate_work_for_images(
         "scene, characters, action, expression, composition, and the matching cast designs "
         "into one or two clear sentences describing one scene. Treat composition as a "
         "required camera-framing instruction and preserve its intended angle and shot size. "
+        "Use the exact original character names from character_sheet and preserve each supplied "
+        "visual_design, hairstyle, clothing, and eye color consistently in every panel. "
         "Mention every listed "
         "character once, include their consistent appearance and all specified expressions. "
         "Do not describe a character sheet, lineup, or multiple poses. Translate character "

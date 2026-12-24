@@ -6,6 +6,11 @@ let currentPageNo = 1;
 let currentSettings = null;
 
 const form = document.querySelector("#create-form");
+const characterApproval = document.querySelector("#character-approval");
+const characterCards = document.querySelector("#character-cards");
+const regenerateCharactersButton = document.querySelector("#regenerate-characters");
+const autoApproveCharactersButton = document.querySelector("#auto-approve-characters");
+const approveCharactersButton = document.querySelector("#approve-characters");
 const status = document.querySelector("#status");
 const scenario = document.querySelector("#scenario");
 const layoutButton = document.querySelector("#layout-button");
@@ -40,6 +45,8 @@ const settingsForm = document.querySelector("#settings-form");
 const settingsCloseButton = document.querySelector("#settings-close-button");
 const settingsResetButton = document.querySelector("#settings-reset-button");
 let historyWorks = [];
+let characterDrafts = [];
+let scenarioRequestBase = null;
 
 pageSelect.addEventListener("change", () => {
   currentPageNo = Number(pageSelect.value) || 1;
@@ -534,12 +541,10 @@ async function pollJob(jobId, label, estimateSeconds) {
   throw new Error("生成がタイムアウトしました");
 }
 
-form.addEventListener("submit", async event => {
-  event.preventDefault();
+function readScenarioRequest() {
   const data = new FormData(form);
   const pageCount = Math.max(1, Math.min(24, Number(data.get("page_count")) || 1));
-  currentPageNo = 1;
-  const body = {
+  return {
     genre: data.get("genre"),
     mood: data.get("mood"),
     format: `${pageCount}-page`,
@@ -548,6 +553,79 @@ form.addEventListener("submit", async event => {
     characters: [],
     synopsis: data.get("synopsis"),
   };
+}
+
+function renderCharacterCards() {
+  characterCards.replaceChildren();
+  characterDrafts.forEach((character, index) => {
+    const card = document.createElement("article");
+    card.className = "character-card";
+    const heading = document.createElement("h3");
+    heading.textContent = `${index === 0 ? "主人公" : "相手役"}の案`;
+    card.append(heading);
+    for (const [field, label, multiline] of [
+      ["name", "名前", false],
+      ["role_label", "役割（ヒロイン／相棒など）", false],
+      ["age_group", "年齢層", false],
+      ["hairstyle", "髪型・髪色", false],
+      ["clothing", "服装", false],
+      ["personality", "性格", false],
+      ["visual_design", "画像生成用の固定外見", true],
+    ]) {
+      const fieldLabel = document.createElement("label");
+      fieldLabel.append(document.createTextNode(label));
+      const input = document.createElement(multiline ? "textarea" : "input");
+      input.value = character[field] || "";
+      if (multiline) input.rows = 3;
+      input.addEventListener("input", () => {
+        character[field] = input.value;
+      });
+      fieldLabel.append(input);
+      card.append(fieldLabel);
+    }
+    characterCards.append(card);
+  });
+  characterApproval.hidden = false;
+}
+
+async function requestCharacterDrafts(previousCharacters = []) {
+  if (!scenarioRequestBase) return;
+  const request = {
+    genre: scenarioRequestBase.genre,
+    mood: scenarioRequestBase.mood,
+    ending: scenarioRequestBase.ending,
+    page_count: scenarioRequestBase.page_count,
+    synopsis: scenarioRequestBase.synopsis,
+    previous_characters: previousCharacters,
+  };
+  const response = await fetch(`${API}/api/characters/generate`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) throw new Error(await response.text());
+  const result = await response.json();
+  if (!Array.isArray(result.characters) || result.characters.length !== 2) {
+    throw new Error("キャラクター案の応答形式が正しくありません");
+  }
+  characterDrafts = result.characters;
+  renderCharacterCards();
+}
+
+async function submitScenarioWithCharacters() {
+  if (!scenarioRequestBase) return;
+  if (characterDrafts.some(character =>
+    !character.name?.trim() || !character.role_label?.trim() || !character.visual_design?.trim()
+  )) {
+    status.textContent = "名前・役割・画像生成用の固定外見を入力してください";
+    return;
+  }
+  const body = {
+    ...scenarioRequestBase,
+    characters: characterDrafts.map(character => ({...character})),
+  };
+  characterApproval.hidden = true;
+  currentPageNo = 1;
   layoutButton.disabled = true;
   downloadButton.disabled = true;
   saveScenarioButton.disabled = true;
@@ -567,7 +645,11 @@ form.addEventListener("submit", async event => {
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
     currentWorkId = result.work.id;
-    const job = await pollJob(result.job.id, "シナリオ生成", 60 + pageCount * 20);
+    const job = await pollJob(
+      result.job.id,
+      "シナリオ生成",
+      60 + scenarioRequestBase.page_count * 20,
+    );
     if (job.status === "failed") throw new Error(job.error || "シナリオ生成に失敗しました");
     const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
     const work = await workResponse.json();
@@ -582,7 +664,46 @@ form.addEventListener("submit", async event => {
   } catch (error) {
     status.textContent = error.message;
   }
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  scenarioRequestBase = readScenarioRequest();
+  characterApproval.hidden = true;
+  characterCards.replaceChildren();
+  characterDrafts = [];
+  const submitButton = form.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  status.textContent = "主人公と相手役のキャラクター案を作っています";
+  try {
+    await requestCharacterDrafts();
+    status.textContent = "キャラクター案を確認・編集してください";
+  } catch (error) {
+    status.textContent = `キャラクター案を作成できませんでした: ${error.message}`;
+  } finally {
+    submitButton.disabled = false;
+  }
 });
+
+regenerateCharactersButton.addEventListener("click", async () => {
+  regenerateCharactersButton.disabled = true;
+  approveCharactersButton.disabled = true;
+  autoApproveCharactersButton.disabled = true;
+  status.textContent = "別のキャラクター案を作っています";
+  try {
+    await requestCharacterDrafts(characterDrafts);
+    status.textContent = "新しいキャラクター案を確認してください";
+  } catch (error) {
+    status.textContent = `キャラクター案を作成できませんでした: ${error.message}`;
+  } finally {
+    regenerateCharactersButton.disabled = false;
+    approveCharactersButton.disabled = false;
+    autoApproveCharactersButton.disabled = false;
+  }
+});
+
+approveCharactersButton.addEventListener("click", submitScenarioWithCharacters);
+autoApproveCharactersButton.addEventListener("click", submitScenarioWithCharacters);
 
 saveScenarioButton.addEventListener("click", async () => {
   if (!currentWorkId || !currentScenario) return;

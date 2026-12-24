@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from .db import Database
 from .jobs import SerialJobQueue
 from .models import (
+    CharacterConceptRequest,
     DialogueRewriteRequest,
     LayoutRequest,
     ScenarioInput,
@@ -23,7 +24,12 @@ from .models import (
     WorkUpdate,
 )
 from .models import EvaluationRequest
-from .scenario import build_prompt, generate_scenario, generate_story_text
+from .scenario import (
+    build_prompt,
+    generate_character_concepts,
+    generate_scenario,
+    generate_story_text,
+)
 from .dialogue import rewrite_dialogue
 from .layout import (
     TEMPLATES,
@@ -154,6 +160,18 @@ def update_settings(request: SettingsConfig):
         encoding="utf-8",
     )
     return RUNTIME_SETTINGS.dict()
+
+
+@app.post("/api/characters/generate")
+def create_character_concepts(request: CharacterConceptRequest):
+    characters, error = generate_character_concepts(
+        request,
+        OLLAMA_URL,
+        OLLAMA_MODEL,
+    )
+    if error:
+        raise HTTPException(status_code=502, detail=error)
+    return {"characters": characters}
 
 
 @app.post("/api/scenario/generate")

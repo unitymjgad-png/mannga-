@@ -2,10 +2,12 @@ import json
 
 import pytest
 
-from backend.app.models import Scenario, ScenarioInput
+from backend.app.models import CharacterConceptRequest, Scenario, ScenarioInput
 from backend.app.scenario import (
     ScenarioGenerationError,
+    build_prompt,
     clean_and_parse,
+    generate_character_concepts,
     generate_scenario,
     generate_story_text,
     validate_generated_scenario,
@@ -109,6 +111,111 @@ def test_scenario_model_accepts_the_24_page_target_and_rejects_more():
     assert len(Scenario.parse_obj(scenario).pages) == 24
     with pytest.raises(ScenarioGenerationError, match="1〜24"):
         validate_generated_scenario({**scenario, "pages": scenario["pages"] + [page]})
+
+
+def test_character_profiles_are_included_in_the_scenario_prompt():
+    prompt = build_prompt({
+        "genre": "冒険",
+        "mood": "爽やか",
+        "page_count": 2,
+        "synopsis": "二人が迷子の猫を探す",
+        "characters": [{
+            "role": "protagonist",
+            "name": "アオ",
+            "role_label": "主人公",
+            "age_group": "10代",
+            "hairstyle": "青い短髪",
+            "clothing": "黄色い上着",
+            "personality": "好奇心旺盛",
+            "visual_design": "青い短髪、黄色い上着、緑の目",
+        }],
+    })
+
+    assert "主人公「アオ」" in prompt
+    assert "青い短髪、黄色い上着、緑の目" in prompt
+
+
+def test_character_concept_generation_returns_two_validated_profiles(monkeypatch):
+    observed = {}
+    response_data = {
+        "characters": [
+            {
+                "name": "アオ",
+                "role": "protagonist",
+                "role_label": "主人公",
+                "age_group": "10代",
+                "hairstyle": "青い短髪",
+                "clothing": "黄色い上着",
+                "personality": "好奇心旺盛",
+                "visual_design": "青い短髪、黄色い上着、緑の目",
+            },
+            {
+                "name": "ミドリ",
+                "role": "other",
+                "role_label": "相棒",
+                "age_group": "10代",
+                "hairstyle": "緑の長い三つ編み",
+                "clothing": "白いコート",
+                "personality": "慎重で優しい",
+                "visual_design": "緑の三つ編み、白いコート、琥珀色の目",
+            },
+        ],
+    }
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": json_module.dumps(response_data, ensure_ascii=False)}
+
+    json_module = json
+
+    def fake_post(url, json, timeout):
+        observed.update({"payload": json, "timeout": timeout})
+        return Response()
+
+    monkeypatch.setattr("backend.app.scenario.requests.post", fake_post)
+    characters, error = generate_character_concepts(
+        CharacterConceptRequest(
+            genre="冒険",
+            synopsis="二人が迷子の猫を探す",
+        ),
+        "http://localhost:11434",
+        "qwen3:14b",
+    )
+
+    assert error is None
+    assert [item["name"] for item in characters] == ["アオ", "ミドリ"]
+    assert observed["payload"]["keep_alive"] == 0
+    assert "恋愛関係を勝手に加えない" in observed["payload"]["prompt"]
+
+
+def test_character_concept_generation_rejects_missing_or_duplicate_roles(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "response": json.dumps(
+                    {"characters": [{"name": "アオ", "role": "protagonist"}] * 2},
+                    ensure_ascii=False,
+                )
+            }
+
+    monkeypatch.setattr(
+        "backend.app.scenario.requests.post",
+        lambda *args, **kwargs: Response(),
+    )
+    characters, error = generate_character_concepts(
+        CharacterConceptRequest(genre="日常", synopsis="猫と暮らす"),
+        "http://localhost:11434",
+        "qwen3:14b",
+    )
+
+    assert characters == []
+    assert error and ("2人" in error or "必須項目" in error)
 
 
 def test_generated_scenario_requires_size_effect_and_composition_fields():
