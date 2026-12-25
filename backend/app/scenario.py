@@ -5,7 +5,7 @@ from typing import Dict, Optional, Tuple
 import requests
 
 from .models import Scenario
-from .quality import is_valid_sfx
+from .quality import is_valid_sfx, severe_warnings
 from .models import CharacterAttributes, CharacterConceptRequest
 
 
@@ -408,6 +408,16 @@ def generate_scenario(
             last_raw = data.get("response", "")
             parsed = clean_and_parse(last_raw)
             validate_generated_scenario(parsed)
+            severe = severe_warnings(parsed)
+            if severe and attempt == 0:
+                # セリフなし・重複など重い崩れは、指摘付きで1回だけ再生成
+                payload["prompt"] = (
+                    system_prompt
+                    + "\n前回の出力には次の問題がありました。直して再出力してください:\n"
+                    + "\n".join("- " + w["message"] for w in severe)
+                )
+                last_error = "品質チェックで再試行: " + severe[0]["message"]
+                continue
             parsed["story_text"] = story_text
             return Scenario.parse_obj(parsed).dict(), None
         except requests.RequestException as error:
