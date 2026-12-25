@@ -1,0 +1,129 @@
+"""編集AI的な品質チェック（モデル不要のルールベース検証）。
+
+報告書で挙がった崩れ（セリフなしで話が伝わらない、説明文のような
+オノマトペ、セリフの重複、場面の矛盾）を、生成直後に検出するための
+純粋関数群。シナリオ生成の再試行判定や、画面への警告表示に使う。
+"""
+import re
+from typing import Dict, List
+
+# オノマトペとして妥当な形: カタカナ・ひらがな主体で短い。
+# 「紙の舞い散る音」のような説明文（漢字混じりの長い文）を弾く。
+_SFX_PATTERN = re.compile(r"^[ぁ-んァ-ヶーっッ・…!！?？]+$")
+MAX_SFX_LENGTH = 8
+
+# 説明文オノマトペに現れやすい語尾・助詞
+_EXPLANATORY_MARKERS = ("の音", "の声", "する音", "している", "のように")
+
+
+def is_valid_sfx(sfx: str) -> bool:
+    """オノマトペが短い擬音・擬態語の形をしているか。空文字は妥当。"""
+    text = (sfx or "").strip()
+    if not text:
+        return True
+    if len(text) > MAX_SFX_LENGTH:
+        return False
+    if any(marker in text for marker in _EXPLANATORY_MARKERS):
+        return False
+    return bool(_SFX_PATTERN.match(text))
+
+
+def _panel_dialogues(panel: Dict) -> List[Dict]:
+    for key in ("dialogue", "draft_dialogue"):
+        value = panel.get(key)
+        if isinstance(value, list) and value:
+            return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def check_scenario_quality(scenario: Dict) -> List[Dict]:
+    """シナリオ全体を点検し、警告のリストを返す。
+
+    各警告は {"page": int, "panel": int|None, "code": str, "message": str}。
+    panel が None の警告はページ単位の問題。
+    """
+    warnings: List[Dict] = []
+    pages = scenario.get("pages") if isinstance(scenario, dict) else None
+    if not isinstance(pages, list):
+        return warnings
+
+    known_characters = set()
+    for design in scenario.get("character_designs") or []:
+        if isinstance(design, dict) and design.get("name"):
+            known_characters.add(str(design["name"]).strip())
+
+    seen_dialogue: Dict[str, int] = {}
+    for page_no, page in enumerate(pages, start=1):
+        panels = page.get("panels") if isinstance(page, dict) else None
+        if not isinstance(panels, list) or not panels:
+            continue
+
+        page_dialogue_count = sum(len(_panel_dialogues(p)) for p in panels if isinstance(p, dict))
+        if page_dialogue_count == 0:
+            warnings.append({
+                "page": page_no, "panel": None, "code": "no_dialogue",
+                "message": "{}ページ目にセリフが1つもありません。話が伝わらない可能性があります".format(page_no),
+            })
+
+        scenes = []
+        for panel_no, panel in enumerate(panels, start=1):
+            if not isinstance(panel, dict):
+                continue
+            scene = str(panel.get("scene", "")).strip()
+            if scene:
+                scenes.append(scene)
+
+            sfx = str(panel.get("sfx", "") or "")
+            if sfx and not is_valid_sfx(sfx):
+                warnings.append({
+                    "page": page_no, "panel": panel_no, "code": "explanatory_sfx",
+                    "message": "{}ページ目コマ{}のオノマトペ「{}」は説明文の形です。短い擬音にしてください".format(
+                        page_no, panel_no, sfx),
+                })
+
+            for item in _panel_dialogues(panel):
+                text = str(item.get("text", "")).strip()
+                if not text:
+                    continue
+                # 同じセリフの繰り返し（生成のループ崩れ）
+                if text in seen_dialogue:
+                    warnings.append({
+                        "page": page_no, "panel": panel_no, "code": "duplicate_dialogue",
+                        "message": "セリフ「{}」が繰り返されています".format(text),
+                    })
+                seen_dialogue[text] = seen_dialogue.get(text, 0) + 1
+                # 語の二重重ね（例:「投げて投げた」）
+                if re.search(r"(.{2,4})て\1", text):
+                    warnings.append({
+                        "page": page_no, "panel": panel_no, "code": "repeated_word",
+                        "message": "セリフ「{}」に語の重複があります".format(text),
+                    })
+                speaker = str(item.get("speaker", "")).strip()
+                if known_characters and speaker and speaker not in known_characters:
+                    warnings.append({
+                        "page": page_no, "panel": panel_no, "code": "unknown_speaker",
+                        "message": "話者「{}」が登場人物一覧にいません".format(speaker),
+                    })
+
+            for name in panel.get("characters") or []:
+                name = str(name).strip()
+                if known_characters and name and name not in known_characters:
+                    warnings.append({
+                        "page": page_no, "panel": panel_no, "code": "unknown_character",
+                        "message": "登場人物「{}」が人物一覧にいません。表記ゆれの可能性があります".format(name),
+                    })
+
+        # 同一ページ内で場面が頻繁に切り替わる（公園と庭の混在など）
+        if len(set(scenes)) >= 4 and len(scenes) >= 5:
+            warnings.append({
+                "page": page_no, "panel": None, "code": "scene_jumps",
+                "message": "{}ページ目の場面が{}種類に切り替わっています。場所の矛盾がないか確認してください".format(
+                    page_no, len(set(scenes))),
+            })
+
+    return warnings
+
+
+def quality_score(scenario: Dict) -> int:
+    """警告数から0〜100の簡易スコア。警告1件で-10点。"""
+    return max(0, 100 - 10 * len(check_scenario_quality(scenario)))
