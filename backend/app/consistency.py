@@ -1,0 +1,186 @@
+"""キャラクター一貫性と演出バジェットの補助モジュール。
+
+同種アプリ調査（docs/competitor-research.md）で有効だった設計を取り入れる:
+- キャラクターごとの固定プロンプトブロック（must_keep / must_avoid）を
+  全コマのプロンプト先頭に注入する（TT_AutoManga / ComfyUI-Manga-Autopilot の方式）
+- 名前が言及されたキャラは cast に無くても参照対象に含める（Panelsmith の方式）
+- 同一キャラの重複出現を数えて再生成判定する（Panelsmith の方式）
+- 吹き出し種別の「スタイルバジェット」で叫び・小声の乱用を抑える（TT_AutoManga）
+- 固定 seed + バリアント番号で再現可能な候補生成計画を作る
+
+実モデルには依存しない純粋関数だけを置く。画像生成側は戻り値を
+プロンプト・ネガティブ・seed にそのまま使える。
+"""
+
+import hashlib
+import re
+
+# 吹き出し種別の上限比率。plain を基本とし、叫び・小声・心の声はアクセント。
+BUBBLE_STYLE_BUDGET = {
+    "shout": 0.2,
+    "whisper": 0.2,
+    "thought": 0.3,
+}
+
+SHOT_TYPES = ("wide", "medium", "close_up", "extreme_close_up", "splash")
+
+
+def _tokens(text):
+    return [t.strip() for t in re.split(r"[,、/]", str(text or "")) if t.strip()]
+
+
+def build_character_block(design):
+    """character_designs の1件から固定プロンプトブロックを作る。
+
+    must_keep は先頭に置き、design 本文より優先させる。
+    must_avoid はネガティブ用に分離する。
+    """
+    name = str(design.get("name_en") or design.get("name") or "").strip()
+    must_keep = _tokens(design.get("must_keep"))
+    must_avoid = _tokens(design.get("must_avoid"))
+    body = str(design.get("design") or design.get("appearance") or "").strip()
+    parts = []
+    if name:
+        parts.append(name)
+    parts.extend(must_keep)
+    if body:
+        parts.append(body)
+    return {
+        "name": str(design.get("name") or name),
+        "name_en": name,
+        "prompt_block": ", ".join(parts),
+        "negative_block": ", ".join(must_avoid),
+        "reference_image": design.get("reference_image") or "",
+        "lora": design.get("lora") or "",
+        "lora_weight": design.get("lora_weight"),
+        "ip_adapter_weight": design.get("ip_adapter_weight"),
+    }
+
+
+def build_story_bible(scenario):
+    """作品全体で使い回す設定集（キャラ・場所・画風）を組み立てる。"""
+    designs = scenario.get("character_designs") or []
+    characters = [build_character_block(d) for d in designs if isinstance(d, dict)]
+    return {
+        "characters": characters,
+        "style_profile": str(scenario.get("style_profile") or "").strip(),
+        "locations": [str(x).strip() for x in (scenario.get("locations") or []) if str(x).strip()],
+    }
+
+
+def panel_cast(panel, bible):
+    """コマに登場させるキャラブロックを決める。
+
+    characters に無くても、場面・動作・セリフ話者に名前が出たら含める。
+    含めないと画像モデルが別人（そっくりさん）を発明するため。
+    """
+    listed = [str(c) for c in (panel.get("characters") or [])]
+    text = " ".join(
+        str(panel.get(k) or "") for k in ("scene", "action", "expression", "composition")
+    )
+    speakers = [
+        str(d.get("speaker") or "")
+        for d in (panel.get("dialogue") or panel.get("draft_dialogue") or [])
+        if isinstance(d, dict)
+    ]
+    cast = []
+    for block in bible.get("characters", []):
+        names = {block["name"], block["name_en"]} - {""}
+        if names & set(listed) or names & set(speakers) or any(n in text for n in names):
+            cast.append(block)
+    return cast
+
+
+def panel_prompt_blocks(panel, bible):
+    """コマ用プロンプトへ注入する固定ブロックとネガティブを返す。"""
+    cast = panel_cast(panel, bible)
+    positive = [b["prompt_block"] for b in cast if b["prompt_block"]]
+    if bible.get("style_profile"):
+        positive.append(bible["style_profile"])
+    negative = [b["negative_block"] for b in cast if b["negative_block"]]
+    return {
+        "cast": [b["name"] for b in cast],
+        "positive_blocks": positive,
+        "negative_blocks": negative,
+        "reference_images": [b["reference_image"] for b in cast if b["reference_image"]],
+    }
+
+
+def deterministic_seed(work_key, panel_no, variant=0, base_seed=2026):
+    """作品・コマ・候補番号から再現可能な seed を作る。"""
+    raw = "{}:{}:{}:{}".format(work_key, panel_no, variant, base_seed)
+    return int(hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8], 16) % (2**31)
+
+
+def variant_plan(work_key, panel_no, variants=4, base_seed=2026):
+    """候補生成（1〜4枚）と比較選択のための計画を返す。"""
+    count = max(1, min(4, int(variants)))
+    return [
+        {
+            "variant": i,
+            "seed": deterministic_seed(work_key, panel_no, i, base_seed),
+            "panel_no": panel_no,
+        }
+        for i in range(count)
+    ]
+
+
+def duplicate_verdict(expected_cast, detected_counts, max_retries=2, attempt=0):
+    """同一キャラの重複出現に対する再生成判定。
+
+    detected_counts: {キャラ名: 検出回数}（VLM/顔検出の結果を想定）
+    重複があれば再生成し、上限到達後は最良候補採用に回す。
+    """
+    duplicates = {
+        name: count
+        for name, count in (detected_counts or {}).items()
+        if name in expected_cast and int(count) > 1
+    }
+    missing = [name for name in expected_cast if int((detected_counts or {}).get(name, 0)) == 0]
+    if not duplicates and not missing:
+        return {"action": "accept", "duplicates": {}, "missing": []}
+    if attempt < max_retries:
+        return {"action": "regenerate", "duplicates": duplicates, "missing": missing}
+    return {"action": "keep_best", "duplicates": duplicates, "missing": missing}
+
+
+def bubble_style_warnings(scenario):
+    """吹き出し種別の比率がバジェットを超えたら警告する。"""
+    counts = {}
+    total = 0
+    for page in scenario.get("pages") or []:
+        for panel in page.get("panels") or []:
+            for line in panel.get("dialogue") or panel.get("draft_dialogue") or []:
+                if not isinstance(line, dict):
+                    continue
+                kind = str(line.get("bubble") or "normal")
+                counts[kind] = counts.get(kind, 0) + 1
+                total += 1
+    warnings = []
+    if total >= 5:
+        for kind, limit in BUBBLE_STYLE_BUDGET.items():
+            ratio = counts.get(kind, 0) / total
+            if ratio > limit:
+                warnings.append(
+                    "{}吹き出しが{:.0%}で上限{:.0%}を超えています".format(kind, ratio, limit)
+                )
+    return warnings
+
+
+def shot_variety_warnings(scenario):
+    """同じショットが連続しすぎるページを警告する。"""
+    warnings = []
+    for page_no, page in enumerate(scenario.get("pages") or [], start=1):
+        shots = [
+            str(p.get("shot") or p.get("composition") or "")
+            for p in (page.get("panels") or [])
+        ]
+        run = 1
+        for prev, cur in zip(shots, shots[1:]):
+            run = run + 1 if cur and cur == prev else 1
+            if run >= 4:
+                warnings.append(
+                    "{}ページ目で同じ構図が{}コマ連続しています".format(page_no, run)
+                )
+                break
+    return warnings
