@@ -1,0 +1,86 @@
+from backend.app.consistency import (
+    bubble_style_warnings,
+    build_character_block,
+    build_story_bible,
+    deterministic_seed,
+    duplicate_verdict,
+    panel_cast,
+    panel_prompt_blocks,
+    shot_variety_warnings,
+    variant_plan,
+)
+
+
+def _scenario():
+    return {
+        "title": "テスト",
+        "style_profile": "monochrome manga, screentone",
+        "character_designs": [
+            {
+                "name": "主人公",
+                "name_en": "Hero",
+                "design": "short black hair, school uniform",
+                "must_keep": "red ribbon, round glasses",
+                "must_avoid": "long hair, hat",
+                "reference_image": "refs/hero.png",
+            },
+            {"name": "相手役", "name_en": "Partner", "design": "bob hair"},
+        ],
+        "pages": [{"panels": []}],
+    }
+
+
+def test_character_block_puts_must_keep_first_and_splits_negative():
+    block = build_character_block(_scenario()["character_designs"][0])
+    assert block["prompt_block"].startswith("Hero, red ribbon, round glasses")
+    assert block["negative_block"] == "long hair, hat"
+    assert block["reference_image"] == "refs/hero.png"
+
+
+def test_panel_cast_includes_mentioned_but_unlisted_character():
+    bible = build_story_bible(_scenario())
+    panel = {"characters": ["主人公"], "scene": "相手役と再会する駅", "action": "", "dialogue": []}
+    names = [b["name"] for b in panel_cast(panel, bible)]
+    assert names == ["主人公", "相手役"]
+
+
+def test_panel_prompt_blocks_include_style_and_references():
+    bible = build_story_bible(_scenario())
+    panel = {"characters": ["主人公"], "scene": "公園", "dialogue": []}
+    blocks = panel_prompt_blocks(panel, bible)
+    assert "monochrome manga, screentone" in blocks["positive_blocks"]
+    assert blocks["reference_images"] == ["refs/hero.png"]
+    assert blocks["negative_blocks"] == ["long hair, hat"]
+
+
+def test_seed_is_deterministic_and_variant_dependent():
+    assert deterministic_seed("work", 1, 0) == deterministic_seed("work", 1, 0)
+    assert deterministic_seed("work", 1, 0) != deterministic_seed("work", 1, 1)
+    plan = variant_plan("work", 3, variants=9)
+    assert len(plan) == 4
+    assert len({p["seed"] for p in plan}) == 4
+
+
+def test_duplicate_verdict_regenerates_then_keeps_best():
+    counts = {"主人公": 2, "相手役": 0}
+    assert duplicate_verdict(["主人公", "相手役"], counts, attempt=0)["action"] == "regenerate"
+    assert duplicate_verdict(["主人公", "相手役"], counts, attempt=2)["action"] == "keep_best"
+    ok = {"主人公": 1, "相手役": 1}
+    assert duplicate_verdict(["主人公", "相手役"], ok)["action"] == "accept"
+
+
+def test_bubble_style_budget_warns_on_shout_overuse():
+    panels = [
+        {"dialogue": [{"speaker": "主人公", "text": "わあ", "bubble": "shout"}]}
+        for _ in range(5)
+    ]
+    warnings = bubble_style_warnings({"pages": [{"panels": panels}]})
+    assert warnings and "shout" in warnings[0]
+
+
+def test_shot_variety_warns_on_long_run():
+    panels = [{"shot": "medium"} for _ in range(4)]
+    warnings = shot_variety_warnings({"pages": [{"panels": panels}]})
+    assert warnings
+    varied = [{"shot": s} for s in ("wide", "medium", "close_up", "splash")]
+    assert shot_variety_warnings({"pages": [{"panels": varied}]}) == []
