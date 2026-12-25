@@ -197,3 +197,8 @@ input:focus, select:focus, textarea:focus { border-color: #77776f; box-shadow: 0
 .quality-panel h2 { font-size: 1rem; margin: 4px 0 8px; }
 .quality-panel ul { margin: 0; padding-left: 1.2em; }
 .quality-panel li { margin: 2px 0; }
+
+.stepper ol{display:flex;gap:4px;list-style:none;margin:0 0 12px;padding:0;flex-wrap:wrap}
+.stepper li{flex:1;text-align:center;font-size:12px;padding:6px 2px;border-radius:999px;background:#eee;color:#666;white-space:nowrap}
+.stepper li.done{background:#cde7cd;color:#245c24}
+.stepper li.current{background:#222;color:#fff;font-weight:700}
