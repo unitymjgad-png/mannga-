@@ -341,14 +341,21 @@ def draw_dialogue(
             bubble,
         )
         padding = 22 if bubble == "shout" else 16
-        box_x, box_y = choose_dialogue_position(
-            frame,
-            box_width,
-            box_height,
-            faces,
-            occupied,
-            bubble == "shout",
-        )
+        if item.get("x") is not None and item.get("y") is not None:
+            # 編集画面で指定された中心位置（コマ内比率）を優先する。
+            box_x = int(x + float(item["x"]) * width - box_width / 2)
+            box_y = int(y + float(item["y"]) * height - box_height / 2)
+            box_x = max(x - 8, min(box_x, x + width - box_width + 8))
+            box_y = max(y - 8, min(box_y, y + height - box_height + 8))
+        else:
+            box_x, box_y = choose_dialogue_position(
+                frame,
+                box_width,
+                box_height,
+                faces,
+                occupied,
+                bubble == "shout",
+            )
         box = (box_x, box_y, box_x + box_width, box_y + box_height)
         if bubble == "monologue":
             draw.rectangle(box, fill="white", outline="#111111", width=2)
@@ -480,6 +487,7 @@ def draw_sfx(
     draw: ImageDraw.ImageDraw,
     frame: Tuple[int, int, int, int],
     sfx: str,
+    position: Tuple[object, object] = (None, None),
 ) -> None:
     if not sfx:
         return
@@ -488,8 +496,14 @@ def draw_sfx(
     bbox = draw.textbbox((0, 0), sfx, font=font)
     text_width = bbox[2] - bbox[0]
     text_height = bbox[3] - bbox[1]
+    if position[0] is not None and position[1] is not None:
+        text_x = int(x + float(position[0]) * width - text_width / 2)
+        text_y = int(y + float(position[1]) * height - text_height / 2)
+    else:
+        text_x = x + width - text_width - 30
+        text_y = y + height - text_height - 30
     draw.text(
-        (x + width - text_width - 30, y + height - text_height - 30),
+        (text_x, text_y),
         sfx,
         font=font,
         fill="#d52b32",
