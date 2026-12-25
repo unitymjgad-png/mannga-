@@ -5,6 +5,7 @@ from typing import Dict, Optional, Tuple
 import requests
 
 from .models import Scenario
+from .quality import is_valid_sfx
 from .models import CharacterAttributes, CharacterConceptRequest
 
 
@@ -185,6 +186,9 @@ def build_generation_prompt(prompt: str, story_text: str = "", page_count: int =
         "コマサイズは通常はnormalを使い、構図を意図的に強調するときだけlargeにします。\n"
         "expressionは必ず文字列にしてください。複数キャラ分の表情は「飼い主:困った顔、猫:無邪気な目」のように1つの文字列にまとめ、配列にはしないでください。\n"
         "dialogueは配列です。各要素はspeaker、text、bubbleを持ち、bubbleはnormal、shout、thought、whisper、monologueです。\n"
+        "sfxは「ドン」「タッ」のような短い擬音・擬態語だけにし、「紙の舞い散る音」のような説明文は禁止です。場面に合わないオノマトペは空文字にします。"
+        "各ページに、出来事や感情が伝わる仮セリフを最低1つは入れてください。セリフなしで話が伝わらない構成は禁止です。"
+        "同じセリフを繰り返さず、場所の名前はページ内で矛盾させないでください。"
         "既存作品の作風を模倣せず、独自の線・構図・演出を作ってください。話の流れと右上から左下への読み順を自然にしてください。\n\n"
         .format(page_count=page_count)
         + few_shot
@@ -288,6 +292,13 @@ def validate_generated_scenario(data: Dict) -> None:
             if not isinstance(panel["composition"], str) or panel["composition"] not in COMPOSITIONS:
                 raise ScenarioGenerationError(
                     "{}ページ目のコマ{}のcompositionが未対応です".format(page_no, index + 1)
+                )
+            sfx = panel.get("sfx", "")
+            if not isinstance(sfx, str) or not is_valid_sfx(sfx):
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}のsfxは短い擬音・擬態語にしてください（説明文は禁止）".format(
+                        page_no, index + 1
+                    )
                 )
             if index and panel["composition"] == panels[index - 1].get("composition"):
                 raise ScenarioGenerationError(
