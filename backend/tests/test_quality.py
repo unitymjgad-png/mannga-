@@ -94,3 +94,10 @@ def test_empty_field_and_panel_count_and_no_title():
     assert codes.count("empty_field") == 3
     assert "panel_count" in codes
     assert "no_title" in codes
+
+
+def test_severe_warnings_only_heavy_codes():
+    from backend.app.quality import severe_warnings
+    panels = [_panel(draft_dialogue=[]) for _ in range(5)]
+    codes = [w["code"] for w in severe_warnings(_scenario(panels))]
+    assert codes == ["no_dialogue"]
