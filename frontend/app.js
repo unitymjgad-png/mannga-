@@ -52,15 +52,51 @@ let characterDrafts = [];
 let scenarioRequestBase = null;
 
 
-const STEP_ORDER = ["input", "characters", "scenario", "images", "evaluate"];
+const STEP_ORDER = ["scenario", "characters", "generate", "accuracy", "confirm", "edit"];
+let currentStep = "scenario";
+let currentTemplateId = "";
+let templateFrames = {};
+
 function setStep(step) {
+  // 旧工程名からの呼び出しをウィザードのステップへ読み替える。
+  const aliases = {input: "scenario", images: "generate", evaluate: "accuracy"};
+  step = aliases[step] || step;
+  if (!STEP_ORDER.includes(step)) return;
+  currentStep = step;
   const index = STEP_ORDER.indexOf(step);
   document.querySelectorAll("#stepper li").forEach((item) => {
     const itemIndex = STEP_ORDER.indexOf(item.dataset.step);
     item.classList.toggle("current", itemIndex === index);
     item.classList.toggle("done", itemIndex < index);
   });
+  STEP_ORDER.forEach(name => {
+    const section = document.querySelector(`#step-${name}`);
+    if (section) section.hidden = name !== step;
+  });
+  document.querySelector("#aux-panel").hidden = true;
+  if (step === "accuracy") { refreshQuality(); refreshEvaluations(); }
+  if (step === "edit") renderLetteringEditor();
+  window.scrollTo({top: 0});
 }
+
+function setNextEnabled(id, enabled) {
+  const button = document.querySelector(id);
+  if (button) button.disabled = !enabled;
+}
+
+document.querySelectorAll("[data-goto]").forEach(button => {
+  button.addEventListener("click", () => setStep(button.dataset.goto));
+});
+document.querySelector("#history-button").addEventListener("click", () => {
+  const aux = document.querySelector("#aux-panel");
+  const opening = aux.hidden;
+  STEP_ORDER.forEach(name => {
+    const section = document.querySelector(`#step-${name}`);
+    if (section) section.hidden = opening ? true : name !== currentStep;
+  });
+  aux.hidden = !opening;
+  if (opening) refreshHistory();
+});
 
 pageSelect.addEventListener("change", () => {
   currentPageNo = Number(pageSelect.value) || 1;
@@ -69,6 +105,7 @@ pageSelect.addEventListener("change", () => {
   showPanels(currentScenario.pages[currentPageNo - 1].panels, currentPanelImages);
   pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
   pageImage.onerror = () => setCanvasVisible(false);
+  if (currentStep === "edit") renderLetteringEditor();
 });
 
 async function refreshQuality() {
@@ -433,6 +470,7 @@ async function openHistoryWork(workId) {
     const page = work.pages.find(item => item.page_no === 1);
     if (page) {
       templateSelect.value = page.template_id;
+      currentTemplateId = page.template_id;
       pageImage.src = `${API}/api/works/${work.id}/pages/${currentPageNo}/image?t=${Date.now()}`;
       setCanvasVisible(true);
       downloadButton.disabled = false;
@@ -445,6 +483,11 @@ async function openHistoryWork(workId) {
       downloadButton.disabled = true;
     }
     const evaluationCount = work.evaluations ? work.evaluations.length : 0;
+    renderEvaluations(work.evaluations || []);
+    setNextEnabled("#generate-next", true);
+    setNextEnabled("#accuracy-next", true);
+    setNextEnabled("#confirm-next", Boolean(page));
+    setStep(page ? "confirm" : "generate");
     status.textContent = `作品を開きました（採点 ${evaluationCount} 回）`;
   } catch (error) {
     status.textContent = `作品を開けませんでした: ${error.message}`;
@@ -625,6 +668,8 @@ function renderCharacterCards() {
     characterCards.append(card);
   });
   characterApproval.hidden = false;
+  document.querySelector("#characters-empty").hidden = true;
+  approveCharactersButton.disabled = false;
 }
 
 async function requestCharacterDrafts(previousCharacters = []) {
@@ -663,7 +708,8 @@ async function submitScenarioWithCharacters() {
     ...scenarioRequestBase,
     characters: characterDrafts.map(character => ({...character})),
   };
-  characterApproval.hidden = true;
+  setStep("generate");
+  setNextEnabled("#generate-next", false);
   currentPageNo = 1;
   layoutButton.disabled = true;
   downloadButton.disabled = true;
@@ -799,6 +845,8 @@ layoutButton.addEventListener("click", async () => {
     progressPercent.textContent = "100%";
     progressLabel.textContent = "ページ合成: 完了";
     progressEta.textContent = `完了しました（${formatDuration(Math.ceil((Date.now() - layoutStartedAt) / 1000))}）`;
+    currentTemplateId = result.template_id;
+    setNextEnabled("#confirm-next", true);
     status.textContent = `ページ合成完了: ${result.template_id}`;
   } catch (error) {
     status.textContent = error.message;
@@ -836,8 +884,11 @@ imageButton.addEventListener("click", async () => {
     pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
     setCanvasVisible(true);
     downloadButton.disabled = false;
-    setStep("images");
-      status.textContent = "コマ画像生成完了";
+    setStep("generate");
+    setNextEnabled("#generate-next", true);
+    setNextEnabled("#accuracy-next", true);
+    setNextEnabled("#confirm-next", true);
+    status.textContent = "コマ画像生成完了。「精度を確認する」へ進んでください";
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -908,8 +959,14 @@ evaluateButton.addEventListener("click", async () => {
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
     showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
-    setStep("evaluate");
-      status.textContent = `再構成完了: ${work.evaluations.length}回`;
+    setStep("accuracy");
+    renderEvaluations(work.evaluations || []);
+    setNextEnabled("#accuracy-next", true);
+    setNextEnabled("#confirm-next", true);
+    pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
+    setCanvasVisible(true);
+    downloadButton.disabled = false;
+    status.textContent = `再構成完了: ${work.evaluations.length}回`;
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -1027,4 +1084,256 @@ settingsForm.addEventListener("submit", async event => {
   }
 });
 
+// ---- 精度確認: 採点結果の表示 ----
+function renderEvaluations(evaluations) {
+  const list = document.querySelector("#evaluation-list");
+  if (!list) return;
+  list.replaceChildren();
+  if (!evaluations.length) {
+    const note = document.createElement("p");
+    note.className = "step-note";
+    note.textContent = "まだ採点していません。";
+    list.append(note);
+    return;
+  }
+  evaluations.forEach(evaluation => {
+    const card = document.createElement("article");
+    card.className = "evaluation-card";
+    const heading = document.createElement("h3");
+    heading.textContent = `${evaluation.attempt}回目: 合計${evaluation.total}点 ${evaluation.passed ? "（合格）" : "（未合格）"}`;
+    card.append(heading);
+    const scores = evaluation.scores_json || {};
+    Object.entries(scores).forEach(([key, value]) => {
+      const row = document.createElement("div");
+      row.className = "score-row";
+      const label = document.createElement("span");
+      label.textContent = key;
+      const bar = document.createElement("progress");
+      bar.max = 100;
+      bar.value = Number(value) || 0;
+      const number = document.createElement("span");
+      number.textContent = `${value}点`;
+      row.append(label, bar, number);
+      card.append(row);
+    });
+    if (evaluation.detail) {
+      const detail = document.createElement("p");
+      detail.className = "step-note";
+      detail.textContent = evaluation.detail;
+      card.append(detail);
+    }
+    list.append(card);
+  });
+}
+
+async function refreshEvaluations() {
+  if (!currentWorkId) return;
+  try {
+    const response = await fetch(`${API}/api/works/${currentWorkId}/evaluations`);
+    if (!response.ok) return;
+    const data = await response.json();
+    renderEvaluations(data.evaluations || []);
+  } catch { /* 表示だけなので失敗しても進める */ }
+}
+
+// ---- 漫画編集: 吹き出し・オノマトペ ----
+async function loadTemplateFrames() {
+  if (Object.keys(templateFrames).length) return;
+  try {
+    const response = await fetch(`${API}/api/layout/templates`);
+    if (!response.ok) return;
+    const data = await response.json();
+    data.templates.forEach(template => {
+      templateFrames[template.id] = template.frames || [];
+    });
+  } catch { /* 座標が取れなければマーカーなしで編集する */ }
+}
+
+function currentFrames(panelCount) {
+  const preferred = currentTemplateId || templateSelect.value;
+  if (preferred && templateFrames[preferred]?.length >= panelCount) {
+    return templateFrames[preferred];
+  }
+  const match = Object.values(templateFrames).find(frames => frames.length === panelCount);
+  return match || [];
+}
+
+function defaultBubbleRatio(index) {
+  // 自動配置の目安（右上から）。ドラッグすると x/y が確定する。
+  return [{x: 0.78, y: 0.2}, {x: 0.22, y: 0.2}, {x: 0.78, y: 0.8}, {x: 0.22, y: 0.8}][index % 4];
+}
+
+async function renderLetteringEditor() {
+  const editor = document.querySelector("#lettering-editor");
+  const overlay = document.querySelector("#edit-overlay");
+  const editImage = document.querySelector("#edit-page-image");
+  editor.replaceChildren();
+  overlay.replaceChildren();
+  if (!currentWorkId || !currentScenario) {
+    editor.textContent = "先に漫画を生成してください。";
+    return;
+  }
+  await loadTemplateFrames();
+  const page = currentScenario.pages[currentPageNo - 1];
+  const panels = page.panels || [];
+  const frames = currentFrames(panels.length);
+  editImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
+
+  const addMarker = (frame, ratio, className, label, onMove) => {
+    if (!frame) return;
+    const marker = document.createElement("button");
+    marker.type = "button";
+    marker.className = `edit-marker ${className}`;
+    marker.textContent = label;
+    const place = () => {
+      marker.style.left = `${((frame.x + ratio.x * frame.width) / 1200) * 100}%`;
+      marker.style.top = `${((frame.y + ratio.y * frame.height) / 1600) * 100}%`;
+    };
+    place();
+    marker.addEventListener("pointerdown", event => {
+      event.preventDefault();
+      marker.setPointerCapture(event.pointerId);
+      const stage = document.querySelector("#edit-stage").getBoundingClientRect();
+      const move = moveEvent => {
+        const pageX = ((moveEvent.clientX - stage.left) / stage.width) * 1200;
+        const pageY = ((moveEvent.clientY - stage.top) / stage.height) * 1600;
+        ratio.x = Math.max(0, Math.min(1, (pageX - frame.x) / frame.width));
+        ratio.y = Math.max(0, Math.min(1, (pageY - frame.y) / frame.height));
+        place();
+        onMove();
+      };
+      const up = () => {
+        marker.removeEventListener("pointermove", move);
+        marker.removeEventListener("pointerup", up);
+      };
+      marker.addEventListener("pointermove", move);
+      marker.addEventListener("pointerup", up);
+    });
+    overlay.append(marker);
+  };
+
+  panels.forEach((panel, panelIndex) => {
+    panel.dialogue = panel.dialogue || [];
+    const card = document.createElement("article");
+    card.className = "scenario-card";
+    const title = document.createElement("h3");
+    title.textContent = `コマ ${panelIndex + 1}`;
+    card.append(title);
+    const frame = frames[panelIndex];
+
+    panel.dialogue.forEach((dialogue, dialogueIndex) => {
+      const ratio = {
+        x: dialogue.x ?? defaultBubbleRatio(dialogueIndex).x,
+        y: dialogue.y ?? defaultBubbleRatio(dialogueIndex).y,
+      };
+      const sync = () => { dialogue.x = ratio.x; dialogue.y = ratio.y; };
+      addMarker(frame, ratio, "bubble-marker", String(dialogueIndex + 1), sync);
+
+      const row = document.createElement("div");
+      row.className = "dialogue-card";
+      appendTextField(row, "話者", dialogue.speaker, value => { dialogue.speaker = value; });
+      appendTextField(row, "セリフ", dialogue.text, value => { dialogue.text = value; }, true);
+      const bubbleLabel = document.createElement("label");
+      bubbleLabel.append(document.createTextNode("吹き出しの種類"));
+      const bubbleSelect = document.createElement("select");
+      [["normal", "通常"], ["shout", "叫び"], ["thought", "心の声"], ["whisper", "小声"], ["monologue", "モノローグ"]]
+        .forEach(([value, text]) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = text;
+          bubbleSelect.append(option);
+        });
+      bubbleSelect.value = dialogue.bubble || "normal";
+      bubbleSelect.addEventListener("change", () => { dialogue.bubble = bubbleSelect.value; });
+      bubbleLabel.append(bubbleSelect);
+      row.append(bubbleLabel);
+      const resetButton = document.createElement("button");
+      resetButton.type = "button";
+      resetButton.className = "secondary-button";
+      resetButton.textContent = "位置を自動に戻す";
+      resetButton.addEventListener("click", () => {
+        dialogue.x = null;
+        dialogue.y = null;
+        renderLetteringEditor();
+      });
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.className = "secondary-button";
+      removeButton.textContent = "この吹き出しを削除";
+      removeButton.addEventListener("click", () => {
+        panel.dialogue.splice(dialogueIndex, 1);
+        renderLetteringEditor();
+      });
+      row.append(resetButton, removeButton);
+      card.append(row);
+    });
+
+    const addButton = document.createElement("button");
+    addButton.type = "button";
+    addButton.className = "secondary-button";
+    addButton.textContent = "吹き出しを追加";
+    addButton.addEventListener("click", () => {
+      panel.dialogue.push({speaker: "", text: "", bubble: "normal", x: 0.5, y: 0.3});
+      renderLetteringEditor();
+    });
+    card.append(addButton);
+
+    const sfxRatio = {x: panel.sfx_x ?? 0.8, y: panel.sfx_y ?? 0.85};
+    if (panel.sfx) {
+      addMarker(frame, sfxRatio, "sfx-marker", "音", () => {
+        panel.sfx_x = sfxRatio.x;
+        panel.sfx_y = sfxRatio.y;
+      });
+    }
+    appendTextField(card, "オノマトペ", panel.sfx, value => { panel.sfx = value; });
+    const sfxNote = document.createElement("p");
+    sfxNote.className = "step-note";
+    sfxNote.textContent = panel.sfx
+      ? "赤い丸をドラッグで位置変更。空にすると消えます。"
+      : "入力して保存すると、次回から赤い丸で位置を動かせます。";
+    card.append(sfxNote);
+    editor.append(card);
+  });
+}
+
+document.querySelector("#lettering-save").addEventListener("click", async () => {
+  if (!currentWorkId || !currentScenario) return;
+  const saveButton = document.querySelector("#lettering-save");
+  saveButton.disabled = true;
+  status.textContent = "吹き出しを保存して再レタリングしています";
+  try {
+    const page = currentScenario.pages[currentPageNo - 1];
+    const response = await fetch(`${API}/api/works/${currentWorkId}/lettering`, {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        page_no: currentPageNo,
+        template_id: currentTemplateId || templateSelect.value,
+        panels: page.panels.map((panel, panelIndex) => ({
+          panel_index: panelIndex,
+          dialogue: panel.dialogue || [],
+          sfx: panel.sfx || "",
+          sfx_x: panel.sfx_x ?? null,
+          sfx_y: panel.sfx_y ?? null,
+        })),
+      }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    currentScenario = result.work.scenario_json;
+    if (result.page?.template_id) currentTemplateId = result.page.template_id;
+    pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
+    setCanvasVisible(true);
+    downloadButton.disabled = false;
+    await renderLetteringEditor();
+    status.textContent = "保存しました。漫画確認で見てください";
+  } catch (error) {
+    status.textContent = `保存できませんでした: ${error.message}`;
+  } finally {
+    saveButton.disabled = false;
+  }
+});
+
+
 refreshHistory();
+setStep("scenario");
