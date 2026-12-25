@@ -39,6 +39,7 @@ from .layout import (
 )
 from .evaluate import evaluate_page, panels_to_regenerate
 from .dataset import export_adaption_csv
+from .quality import check_scenario_quality, quality_score
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -292,6 +293,18 @@ def get_work(work_id: str):
     work["evaluations"] = database.list_evaluations(work_id)
     return work
 
+
+@app.get("/api/works/{work_id}/quality")
+def work_quality(work_id: str):
+    """編集AI的チェック: セリフ不足・説明文オノマトペ・重複などを警告する。"""
+    work = database.get_work(work_id)
+    if not work or not work.get("scenario_json"):
+        raise HTTPException(status_code=404, detail="Work or scenario not found")
+    scenario = work["scenario_json"]
+    return {
+        "score": quality_score(scenario),
+        "warnings": check_scenario_quality(scenario),
+    }
 
 @app.post("/api/works/{work_id}/images/generate")
 def generate_panel_images(work_id: str, seed: int = 2026):
