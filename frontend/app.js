@@ -33,6 +33,9 @@ const scenarioPreview = document.querySelector("#scenario-preview");
 const scenarioTitle = document.querySelector("#scenario-title");
 const scenarioStoryText = document.querySelector("#scenario-story-text");
 const scenarioOutline = document.querySelector("#scenario-outline");
+const qualityPanel = document.querySelector("#quality-panel");
+const qualityScore = document.querySelector("#quality-score");
+const qualityWarnings = document.querySelector("#quality-warnings");
 const historyList = document.querySelector("#history-list");
 const historySearch = document.querySelector("#history-search");
 const historyGenre = document.querySelector("#history-genre");
@@ -57,11 +60,36 @@ pageSelect.addEventListener("change", () => {
   pageImage.onerror = () => setCanvasVisible(false);
 });
 
+async function refreshQuality() {
+  if (!currentWorkId || !qualityPanel) return;
+  try {
+    const response = await fetch(`${API}/api/works/${currentWorkId}/quality`);
+    if (!response.ok) { qualityPanel.hidden = true; return; }
+    const data = await response.json();
+    qualityPanel.hidden = false;
+    qualityScore.textContent = `${data.score}点`;
+    qualityWarnings.replaceChildren();
+    if (!data.warnings.length) {
+      const item = document.createElement("li");
+      item.textContent = "警告はありません。";
+      qualityWarnings.append(item);
+    }
+    data.warnings.forEach(warning => {
+      const item = document.createElement("li");
+      item.textContent = warning.message;
+      qualityWarnings.append(item);
+    });
+  } catch {
+    qualityPanel.hidden = true;
+  }
+}
+
 function updateScenarioJson() {
   scenario.textContent = currentScenario
     ? JSON.stringify(currentScenario, null, 2)
     : "";
   renderScenarioPreview(currentScenario);
+  refreshQuality();
 }
 
 function setCanvasVisible(visible) {
