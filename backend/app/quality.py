@@ -166,3 +166,12 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
 def quality_score(scenario: Dict) -> int:
     """警告数から0〜100の簡易スコア。警告1件で-10点。"""
     return max(0, 100 - 10 * len(check_scenario_quality(scenario)))
+
+
+# 生成直後に再試行させるほど重い崩れ
+SEVERE_CODES = {"no_dialogue", "duplicate_dialogue", "explanatory_sfx"}
+
+
+def severe_warnings(scenario: Dict) -> List[Dict]:
+    """再試行対象の重い警告だけを返す。"""
+    return [w for w in check_scenario_quality(scenario) if w["code"] in SEVERE_CODES]
