@@ -37,6 +37,9 @@ class Dialogue(BaseModel):
     speaker: str = ""
     text: str = ""
     bubble: Literal["normal", "shout", "thought", "whisper", "monologue"] = "normal"
+    # 吹き出し中心のコマ内比率（0〜1）。Noneなら自動配置。
+    x: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    y: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
 
 class CharacterDesign(BaseModel):
@@ -67,6 +70,9 @@ class Panel(BaseModel):
     dialogue: List[Dialogue] = Field(default_factory=list)
     dialogue_manual: bool = False
     sfx: str = ""
+    # オノマトペ中心のコマ内比率（0〜1）。Noneなら自動配置。
+    sfx_x: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    sfx_y: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
     @validator("composition", pre=True)
     def normalize_legacy_composition(cls, value):
@@ -159,3 +165,19 @@ class SettingsConfig(BaseModel):
             "話のつながり": 60,
         }
     )
+
+
+class LetteringPanelUpdate(BaseModel):
+    panel_index: int = Field(ge=0)
+    dialogue: List[Dialogue] = Field(default_factory=list)
+    sfx: str = ""
+    sfx_x: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    sfx_y: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
+class LetteringUpdate(BaseModel):
+    """漫画編集画面からの吹き出し・オノマトペ編集の保存と再レタリング。"""
+
+    page_no: int = Field(default=1, ge=1, le=24)
+    template_id: str = ""
+    panels: List[LetteringPanelUpdate] = Field(default_factory=list)
