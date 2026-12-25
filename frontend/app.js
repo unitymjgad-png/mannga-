@@ -51,6 +51,17 @@ let historyWorks = [];
 let characterDrafts = [];
 let scenarioRequestBase = null;
 
+
+const STEP_ORDER = ["input", "characters", "scenario", "images", "evaluate"];
+function setStep(step) {
+  const index = STEP_ORDER.indexOf(step);
+  document.querySelectorAll("#stepper li").forEach((item) => {
+    const itemIndex = STEP_ORDER.indexOf(item.dataset.step);
+    item.classList.toggle("current", itemIndex === index);
+    item.classList.toggle("done", itemIndex < index);
+  });
+}
+
 pageSelect.addEventListener("change", () => {
   currentPageNo = Number(pageSelect.value) || 1;
   if (!currentScenario) return;
@@ -684,6 +695,7 @@ async function submitScenarioWithCharacters() {
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
     showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
+    setStep("scenario");
     status.textContent = "シナリオ生成完了";
     layoutButton.disabled = false;
     imageButton.disabled = false;
@@ -705,6 +717,7 @@ form.addEventListener("submit", async event => {
   status.textContent = "主人公と相手役のキャラクター案を作っています";
   try {
     await requestCharacterDrafts();
+    setStep("characters");
     status.textContent = "キャラクター案を確認・編集してください";
   } catch (error) {
     status.textContent = `キャラクター案を作成できませんでした: ${error.message}`;
@@ -823,7 +836,8 @@ imageButton.addEventListener("click", async () => {
     pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
     setCanvasVisible(true);
     downloadButton.disabled = false;
-    status.textContent = "コマ画像生成完了";
+    setStep("images");
+      status.textContent = "コマ画像生成完了";
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -894,7 +908,8 @@ evaluateButton.addEventListener("click", async () => {
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
     showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
-    status.textContent = `再構成完了: ${work.evaluations.length}回`;
+    setStep("evaluate");
+      status.textContent = `再構成完了: ${work.evaluations.length}回`;
   } catch (error) {
     status.textContent = error.message;
   } finally {
