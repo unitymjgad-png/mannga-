@@ -127,7 +127,7 @@ GET  /api/dataset/download
 
 | 役割 | 実体 | 学習 |
 |---|---|---|
-| 上位・編集・シナリオAI | Qwen3 14B（Ollama実行、`OLLAMA_MODEL` で変更可） | プロンプトで役割を分ける |
+| 上位・編集・シナリオAI | Qwen3.6 27B方針（2026-12-25決定、Q4約17GB）。既定値は動作確認済みの `qwen3:14b`、`OLLAMA_MODEL` で変更可 | プロンプトで役割を分ける |
 | 画像生成AI | Illustrious XL | 任意のLoRA・inpainting版は環境変数で指定 |
 | 顔検出 | YOLOv8 AnimeFace（`yolov8x6_animeface.pt`） | Fuyucchi/yolov8_animeface |
 | コマ割り | ルールベース（テンプレート10〜20種） | なし |
