@@ -262,6 +262,7 @@ def render_placeholder_page(
             draw,
             (frame.x, frame.y, frame.width, frame.height),
             panel.get("sfx", ""),
+            (panel.get("sfx_x"), panel.get("sfx_y")),
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -359,6 +360,7 @@ def render_generated_page(
                 draw,
                 (frame.x, frame.y, frame.width, frame.height),
                 panel.get("sfx", ""),
+                (panel.get("sfx_x"), panel.get("sfx_y")),
             )
     finally:
         if session is not None:
