@@ -40,6 +40,7 @@ from .layout import (
 from .evaluate import evaluate_page, panels_to_regenerate
 from .dataset import export_adaption_csv
 from .quality import check_scenario_quality, quality_score
+from .director import director_plan
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -305,6 +306,12 @@ def work_quality(work_id: str):
         "score": quality_score(scenario),
         "warnings": check_scenario_quality(scenario),
     }
+
+@app.get("/api/director/plan")
+def get_director_plan(synopsis: str = "", page_count: int = 1):
+    """上位漫画AI: ページ配分・見せ場・めくりフックの構成計画を返す。"""
+    return director_plan(synopsis, page_count)
+
 
 @app.post("/api/works/{work_id}/images/generate")
 def generate_panel_images(work_id: str, seed: int = 2026):
