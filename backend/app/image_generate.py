@@ -11,7 +11,7 @@ import requests
 NEGATIVE_PROMPT = (
     "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, "
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
-    "extra people, extra animals, duplicate characters, "
+    "extra people, extra animals, duplicate characters, bad hands, extra fingers, missing fingers, deformed hands, "
     "comic page, panel borders, gutters, multiple panels, split screen, storyboard, "
     "collage, tiled image, repeated subjects, duplicate, character sheet, model sheet, "
     "turnaround, character lineup, multiple poses, same character twice"
@@ -324,6 +324,8 @@ def build_panel_prompt(panel: dict) -> str:
         "masterpiece, best quality, score_7, safe",
         "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading",
         "One single scene from one moment in the story.",
+        "Keep each character's hairstyle, hair color, eye color, outfit and accessories "
+        "exactly as described; the same character must look identical in every panel.",
         "No text, lettering, captions, or speech bubbles in the image.",
         COMPOSITION_NEGATIVE_SPACE.get(
             panel.get("composition"),
