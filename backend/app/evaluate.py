@@ -48,6 +48,28 @@ def failed_keys(scores: dict, thresholds: dict = None) -> list:
     return [key for key in SCORE_KEYS if scores.get(key, 0) < limits.get(key, 0)]
 
 
+# 不合格項目ごとの修正方法。全部作り直さず、悪い部分だけ直す
+REPAIR_ACTIONS = {
+    "顔の一貫性": "regenerate_panels",   # 該当コマの画像再生成
+    "手・体の崩れ": "regenerate_panels",
+    "吹き出しの被り": "reletter",        # 吹き出し配置だけ直す
+    "読み順": "relayout",                # コマ割りだけ直す
+    "話のつながり": "propose_only",      # 自動で書き換えず提案ログのみ
+}
+
+
+def repair_actions(scores: dict, thresholds: dict = None) -> list:
+    """不合格項目を修正方法に振り分ける。優先順位順に返す。"""
+    failed = failed_keys(scores, thresholds)
+    order = ["regenerate_panels", "reletter", "relayout", "propose_only"]
+    actions = []
+    for action in order:
+        keys = [key for key in failed if REPAIR_ACTIONS.get(key) == action]
+        if keys:
+            actions.append({"action": action, "keys": keys})
+    return actions
+
+
 def clean_json(raw: str) -> Dict:
     text = raw.strip()
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
@@ -143,6 +165,8 @@ def evaluate_page(
             "scores": scores,
             "detail": str(parsed.get("detail", "")),
             "failed_panels": parsed["failed_panels"],
+            "failed_keys": failed_keys(scores),
+            "repair_actions": repair_actions(scores),
         }, None
     except requests.RequestException as error:
         return None, "Qwen2.5-VL接続エラー: {}".format(error)
