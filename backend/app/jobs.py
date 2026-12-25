@@ -1,3 +1,4 @@
+import logging
 import threading
 from queue import Queue
 from typing import Callable
@@ -17,5 +18,9 @@ class SerialJobQueue:
             callback = self.queue.get()
             try:
                 callback()
+            except Exception:
+                # 1ジョブの失敗でワーカースレッドを殺さない。
+                # 失敗の記録はジョブ側（update_job）が行う前提。
+                logging.getLogger(__name__).exception("job callback failed")
             finally:
                 self.queue.task_done()
