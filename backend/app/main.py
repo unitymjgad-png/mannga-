@@ -18,6 +18,7 @@ from .models import (
     CharacterConceptRequest,
     DialogueRewriteRequest,
     LayoutRequest,
+    LetteringUpdate,
     ScenarioInput,
     SettingsConfig,
     WorkUpdate,
@@ -789,7 +790,19 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
 def layout_templates():
     return {
         "templates": [
-            {"id": template_id, "panel_count": len(frames)}
+            {
+                "id": template_id,
+                "panel_count": len(frames),
+                "frames": [
+                    {
+                        "x": frame.x,
+                        "y": frame.y,
+                        "width": frame.width,
+                        "height": frame.height,
+                    }
+                    for frame in frames
+                ],
+            }
             for template_id, frames in TEMPLATES.items()
         ]
     }
@@ -863,6 +876,54 @@ def download_layout_image(work_id: str, page_no: int):
         media_type="image/png",
         filename="manga-page-{}.png".format(page_no),
     )
+
+
+
+@app.put("/api/works/{work_id}/lettering")
+def update_lettering(work_id: str, update: LetteringUpdate):
+    """漫画編集画面の吹き出し・オノマトペ編集を保存し、ページを再レタリングする。"""
+    work = database.get_work(work_id)
+    if not work or not work.get("scenario_json"):
+        raise HTTPException(status_code=404, detail="Work or scenario not found")
+    scenario = work["scenario_json"]
+    pages = scenario.get("pages", [])
+    page_index = update.page_no - 1
+    if page_index < 0 or page_index >= len(pages):
+        raise HTTPException(status_code=404, detail="Page not found")
+    panels = pages[page_index].get("panels", [])
+    for panel_update in update.panels:
+        if panel_update.panel_index >= len(panels):
+            raise HTTPException(status_code=404, detail="Panel not found")
+        panel = panels[panel_update.panel_index]
+        panel["dialogue"] = [item.dict() for item in panel_update.dialogue]
+        panel["dialogue_manual"] = True
+        panel["sfx"] = panel_update.sfx
+        panel["sfx_x"] = panel_update.sfx_x
+        panel["sfx_y"] = panel_update.sfx_y
+    database.update_work_scenario(work_id, scenario)
+    if update.template_id:
+        page = database.get_page(work_id, update.page_no)
+        template_id = choose_template(len(panels), update.template_id)
+        database.save_page(
+            work_id,
+            update.page_no,
+            template_id,
+            page["image_path"] if page else str(
+                OUTPUT_DIR / "{}-page-{}.png".format(work_id, update.page_no)
+            ),
+        )
+    try:
+        rendered = _render_saved_work_page(work_id, scenario, update.page_no)
+    except Exception:
+        # コマ画像が無い場合はプレースホルダーで再レタリングする。
+        page_scenario = {"title": scenario.get("title", ""), "pages": [pages[page_index]]}
+        template_id = choose_template(len(panels), update.template_id)
+        image_path = OUTPUT_DIR / "{}-page-{}.png".format(work_id, update.page_no)
+        render_placeholder_page(page_scenario, template_id, image_path)
+        rendered = database.save_page(
+            work_id, update.page_no, template_id, str(image_path)
+        )
+    return {"work": database.get_work(work_id), "page": rendered}
 
 
 @app.put("/api/works/{work_id}/scenario")
