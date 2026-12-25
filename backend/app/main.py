@@ -1,16 +1,15 @@
 import os
 import json
 import subprocess
+import sys
 import tempfile
-from fastapi.responses import FileResponse
 from pathlib import Path
 from typing import Dict, Optional
 import requests
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .db import Database
@@ -79,12 +78,23 @@ def load_settings() -> SettingsConfig:
 RUNTIME_SETTINGS = load_settings()
 OLLAMA_URL = RUNTIME_SETTINGS.ollama_url
 OLLAMA_MODEL = RUNTIME_SETTINGS.llm_model
-os.environ["OLLAMA_URL"] = OLLAMA_URL
-os.environ["OLLAMA_MODEL"] = OLLAMA_MODEL
-os.environ["VLM_MODEL"] = RUNTIME_SETTINGS.vlm_model
-os.environ["MANGA_IMAGE_MODEL"] = RUNTIME_SETTINGS.image_model
-os.environ["MANGA_FACE_MODEL"] = RUNTIME_SETTINGS.face_model
-os.environ["MANGA_FACE_CONFIDENCE"] = str(RUNTIME_SETTINGS.face_confidence)
+
+
+def _apply_settings_env(settings: SettingsConfig) -> None:
+    """設定を環境変数へ反映する唯一の場所。
+
+    image_generate.py / lettering.py は subprocess や遅延importで
+    環境変数を読むため、伝播はここに一元化する。
+    """
+    os.environ["OLLAMA_URL"] = settings.ollama_url.rstrip("/")
+    os.environ["OLLAMA_MODEL"] = settings.llm_model
+    os.environ["VLM_MODEL"] = settings.vlm_model
+    os.environ["MANGA_IMAGE_MODEL"] = settings.image_model
+    os.environ["MANGA_FACE_MODEL"] = settings.face_model
+    os.environ["MANGA_FACE_CONFIDENCE"] = str(settings.face_confidence)
+
+
+_apply_settings_env(RUNTIME_SETTINGS)
 
 database = Database(DATABASE_PATH)
 job_queue = SerialJobQueue()
@@ -149,12 +159,7 @@ def update_settings(request: SettingsConfig):
     RUNTIME_SETTINGS = request.copy(update={"thresholds": normalized_thresholds})
     OLLAMA_URL = RUNTIME_SETTINGS.ollama_url.rstrip("/")
     OLLAMA_MODEL = RUNTIME_SETTINGS.llm_model
-    os.environ["OLLAMA_URL"] = OLLAMA_URL
-    os.environ["OLLAMA_MODEL"] = OLLAMA_MODEL
-    os.environ["VLM_MODEL"] = RUNTIME_SETTINGS.vlm_model
-    os.environ["MANGA_IMAGE_MODEL"] = RUNTIME_SETTINGS.image_model
-    os.environ["MANGA_FACE_MODEL"] = RUNTIME_SETTINGS.face_model
-    os.environ["MANGA_FACE_CONFIDENCE"] = str(RUNTIME_SETTINGS.face_confidence)
+    _apply_settings_env(RUNTIME_SETTINGS)
 
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS_PATH.write_text(
@@ -392,7 +397,7 @@ def _queue_panel_image_generation(
 ) -> None:
     work_id = work["id"]
     script_path = Path(__file__).with_name("image_generate.py")
-    python_path = Path("/Users/an/workspace/ComfyUI/.venv/bin/python")
+    python_path = Path(os.getenv("MANGA_IMAGE_PYTHON", sys.executable))
     output_dir = OUTPUT_DIR / "works" / work_id
 
     def run_generation():
@@ -567,7 +572,7 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
 
     job = database.create_job(work_id, "evaluate")
     script_path = Path(__file__).with_name("image_generate.py")
-    python_path = Path("/Users/an/workspace/ComfyUI/.venv/bin/python")
+    python_path = Path(os.getenv("MANGA_IMAGE_PYTHON", sys.executable))
     vlm_model = os.getenv("VLM_MODEL", "qwen2.5vl:7b")
 
     def run_evaluation():
