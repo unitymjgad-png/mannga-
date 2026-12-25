@@ -192,3 +192,8 @@ input:focus, select:focus, textarea:focus { border-color: #77776f; box-shadow: 0
   .canvas-stage { width: min(430px, 92%); }
   .settings-grid { grid-template-columns: 1fr; }
 }
+
+.quality-panel { margin-top: 16px; padding: 12px 16px; border: 1px solid #e5c07b; border-radius: 8px; background: #fff8e6; }
+.quality-panel h2 { font-size: 1rem; margin: 4px 0 8px; }
+.quality-panel ul { margin: 0; padding-left: 1.2em; }
+.quality-panel li { margin: 2px 0; }
