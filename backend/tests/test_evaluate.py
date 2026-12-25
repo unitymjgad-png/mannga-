@@ -27,3 +27,19 @@ def test_failed_keys_returns_below_threshold_items():
 def test_failed_keys_empty_when_all_pass():
     scores = {key: 100 for key in SCORE_KEYS}
     assert failed_keys(scores) == []
+
+
+def test_repair_actions_routing():
+    from backend.app.evaluate import repair_actions
+    scores = {"顔の一貫性": 50, "手・体の崩れ": 90, "吹き出しの被り": 40,
+              "読み順": 95, "話のつながり": 30}
+    actions = repair_actions(scores)
+    assert [a["action"] for a in actions] == ["regenerate_panels", "reletter", "propose_only"]
+    assert actions[0]["keys"] == ["顔の一貫性"]
+
+
+def test_repair_actions_all_pass():
+    from backend.app.evaluate import repair_actions
+    scores = {"顔の一貫性": 90, "手・体の崩れ": 90, "吹き出しの被り": 90,
+              "読み順": 95, "話のつながり": 90}
+    assert repair_actions(scores) == []
