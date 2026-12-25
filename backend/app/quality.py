@@ -11,6 +11,10 @@ from typing import Dict, List
 # 「紙の舞い散る音」のような説明文（漢字混じりの長い文）を弾く。
 _SFX_PATTERN = re.compile(r"^[ぁ-んァ-ヶーっッ・…!！?？]+$")
 MAX_SFX_LENGTH = 8
+MAX_DIALOGUE_LENGTH = 40   # 吹き出しに収まる目安。これ以上は分割推奨
+MAX_DIALOGUES_PER_PANEL = 3
+MIN_PANELS_PER_PAGE = 3
+MAX_PANELS_PER_PAGE = 8
 
 # 説明文オノマトペに現れやすい語尾・助詞
 _EXPLANATORY_MARKERS = ("の音", "の声", "する音", "している", "のように")
@@ -47,6 +51,12 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
     if not isinstance(pages, list):
         return warnings
 
+    if not str(scenario.get("title", "") or "").strip():
+        warnings.append({
+            "page": 1, "panel": None, "code": "no_title",
+            "message": "タイトルが空欄です",
+        })
+
     known_characters = set()
     for design in scenario.get("character_designs") or []:
         if isinstance(design, dict) and design.get("name"):
@@ -57,6 +67,13 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
         panels = page.get("panels") if isinstance(page, dict) else None
         if not isinstance(panels, list) or not panels:
             continue
+
+        if not (MIN_PANELS_PER_PAGE <= len(panels) <= MAX_PANELS_PER_PAGE):
+            warnings.append({
+                "page": page_no, "panel": None, "code": "panel_count",
+                "message": "{}ページ目のコマ数が{}です。読みやすさの目安は{}〜{}コマです".format(
+                    page_no, len(panels), MIN_PANELS_PER_PAGE, MAX_PANELS_PER_PAGE),
+            })
 
         page_dialogue_count = sum(len(_panel_dialogues(p)) for p in panels if isinstance(p, dict))
         if page_dialogue_count == 0:
@@ -73,6 +90,22 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
             if scene:
                 scenes.append(scene)
 
+            for field, label in (("scene", "場面"), ("action", "動作"), ("expression", "表情")):
+                if not str(panel.get(field, "") or "").strip():
+                    warnings.append({
+                        "page": page_no, "panel": panel_no, "code": "empty_field",
+                        "message": "{}ページ目コマ{}の{}が空欄です。画像生成の指示が弱くなります".format(
+                            page_no, panel_no, label),
+                    })
+
+            dialogues = _panel_dialogues(panel)
+            if len(dialogues) > MAX_DIALOGUES_PER_PANEL:
+                warnings.append({
+                    "page": page_no, "panel": panel_no, "code": "too_many_dialogues",
+                    "message": "{}ページ目コマ{}にセリフが{}個あります。吹き出しが混み合います".format(
+                        page_no, panel_no, len(dialogues)),
+                })
+
             sfx = str(panel.get("sfx", "") or "")
             if sfx and not is_valid_sfx(sfx):
                 warnings.append({
@@ -85,6 +118,12 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
                 text = str(item.get("text", "")).strip()
                 if not text:
                     continue
+                if len(text) > MAX_DIALOGUE_LENGTH:
+                    warnings.append({
+                        "page": page_no, "panel": panel_no, "code": "long_dialogue",
+                        "message": "セリフ「{}…」が{}文字あります。吹き出しに収めるため分割を検討してください".format(
+                            text[:12], len(text)),
+                    })
                 # 同じセリフの繰り返し（生成のループ崩れ）
                 if text in seen_dialogue:
                     warnings.append({
