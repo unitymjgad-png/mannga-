@@ -4,6 +4,8 @@ from backend.app.quality import check_scenario_quality, is_valid_sfx, quality_sc
 def _panel(**overrides):
     panel = {
         "scene": "公園",
+        "action": "猫を見つける",
+        "expression": "驚き",
         "characters": ["主人公"],
         "draft_dialogue": [{"speaker": "主人公", "text": "あ、猫だ", "bubble": "normal"}],
         "dialogue": [],
@@ -64,7 +66,31 @@ def test_clean_scenario_has_no_warnings_and_full_score():
     panels = [
         _panel(sfx="ドン"),
         _panel(draft_dialogue=[{"speaker": "主人公", "text": "つかまえた", "bubble": "shout"}]),
+        _panel(draft_dialogue=[{"speaker": "主人公", "text": "やった", "bubble": "normal"}]),
+        _panel(draft_dialogue=[{"speaker": "主人公", "text": "帰ろう", "bubble": "normal"}]),
     ]
     scenario = _scenario(panels)
     assert check_scenario_quality(scenario) == []
     assert quality_score(scenario) == 100
+
+
+def test_long_dialogue_and_too_many_dialogues():
+    panel = _panel(draft_dialogue=[
+        {"speaker": "主人公", "text": "あ" * 50, "bubble": "normal"},
+        {"speaker": "主人公", "text": "い", "bubble": "normal"},
+        {"speaker": "主人公", "text": "う", "bubble": "normal"},
+        {"speaker": "主人公", "text": "え", "bubble": "normal"},
+    ])
+    codes = [w["code"] for w in check_scenario_quality(_scenario([panel] * 4))]
+    assert "long_dialogue" in codes
+    assert "too_many_dialogues" in codes
+
+
+def test_empty_field_and_panel_count_and_no_title():
+    panel = _panel(scene="", action="", expression="")
+    scenario = _scenario([panel])
+    scenario["title"] = ""
+    codes = [w["code"] for w in check_scenario_quality(scenario)]
+    assert codes.count("empty_field") == 3
+    assert "panel_count" in codes
+    assert "no_title" in codes
