@@ -391,9 +391,11 @@ def generate_scenario(
         if attempt == 1:
             payload["prompt"] = (
                 system_prompt
-                + "\n前回の出力はJSONとして無効でした。"
-                + "{}ページ・各ページ5〜7コマ、必須タグ、連続しない構図を満たす有効なJSONのみを返してください。".format(
-                    page_count
+                + "\n前回の出力を検証したところ、次の問題がありました: {}。"
+                "この問題を修正し、{}ページ・各ページ5〜7コマ、必須タグ、"
+                "連続しない構図を満たす有効なJSONのみを返してください。".format(
+                    last_error or "JSONまたはスキーマの形式が無効でした",
+                    page_count,
                 )
             )
 

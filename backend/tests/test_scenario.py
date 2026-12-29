@@ -275,6 +275,38 @@ def test_scenario_generation_unloads_ollama_model_after_request(monkeypatch):
     assert captured["keep_alive"] == 0
 
 
+def test_scenario_generation_retry_includes_validation_error(monkeypatch):
+    invalid = _generated_scenario()
+    invalid["pages"][0]["panels"][4]["size"] = "normal"
+    responses = [invalid, _generated_scenario()]
+    prompts = []
+
+    class Response:
+        def __init__(self, scenario):
+            self.scenario = scenario
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": json.dumps(self.scenario, ensure_ascii=False)}
+
+    def fake_post(url, json, timeout):
+        prompts.append(json["prompt"])
+        return Response(responses.pop(0))
+
+    monkeypatch.setattr("backend.app.scenario.requests.post", fake_post)
+    generated, error = generate_scenario(
+        "日常漫画",
+        "http://localhost:11434",
+        "qwen3:14b",
+    )
+
+    assert error is None
+    assert generated["title"] == "動的構図"
+    assert "1ページ目の山場のコマ" in prompts[1]
+
+
 def test_story_text_generation_is_plain_text_and_unloads_model(monkeypatch):
     captured = {}
 

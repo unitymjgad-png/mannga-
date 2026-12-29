@@ -713,7 +713,11 @@ async function submitScenarioWithCharacters() {
   currentPageNo = 1;
   layoutButton.disabled = true;
   downloadButton.disabled = true;
+  imageButton.disabled = true;
+  evaluateButton.disabled = true;
+  rewriteDialogueButton.disabled = true;
   saveScenarioButton.disabled = true;
+  currentWorkId = null;
   currentScenario = null;
   currentPanelImages = [];
   updateRewriteDialogueButton();
