@@ -745,7 +745,7 @@ async function submitScenarioWithCharacters() {
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
     showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
-    setStep("scenario");
+    setStep("generate");
     status.textContent = "シナリオ生成完了";
     layoutButton.disabled = false;
     imageButton.disabled = false;

@@ -362,6 +362,7 @@ def test_translate_work_for_images_retries_missing_cast_design(monkeypatch):
         },
     ]
     captured = []
+    captured_timeouts = []
 
     class Response:
         def __init__(self, content):
@@ -375,6 +376,7 @@ def test_translate_work_for_images_retries_missing_cast_design(monkeypatch):
 
     def fake_post(url, json, timeout):
         captured.append(json)
+        captured_timeouts.append(timeout)
         return Response(responses.pop(0))
 
     monkeypatch.setattr("backend.app.image_generate.requests.post", fake_post)
@@ -396,6 +398,7 @@ def test_translate_work_for_images_retries_missing_cast_design(monkeypatch):
     translated = translate_work_for_images(work, "http://localhost:11434", "qwen")
 
     assert len(captured) == 2
+    assert captured_timeouts == [300, 300]
     assert captured[0]["keep_alive"] == captured[1]["keep_alive"] == 0
     assert "猫" in captured[1]["prompt"]
     assert translated["scenario_json"]["character_designs"][0]["design"] == (

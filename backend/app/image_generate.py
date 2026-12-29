@@ -62,6 +62,7 @@ def _request_translation_json(
     prompt: str,
     ollama_url: str,
     model: str,
+    timeout: int = 300,
 ) -> dict:
     try:
         response = requests.post(
@@ -74,7 +75,7 @@ def _request_translation_json(
                 "keep_alive": 0,
                 "options": {"temperature": 0},
             },
-            timeout=120,
+            timeout=timeout,
         )
         response.raise_for_status()
         body = response.json()
@@ -227,6 +228,19 @@ def translate_work_for_images(
             missing_names.append(cast_name)
 
     if missing_names:
+        missing_profiles = [
+            {
+                key: item.get(key, "")
+                for key in ("name", "role_label", "hairstyle", "clothing", "visual_design")
+            }
+            for item in character_sheet
+            if isinstance(item, dict) and item.get("name") in missing_names
+        ]
+        previous_missing_cast = [
+            item
+            for item in returned_cast
+            if isinstance(item, dict) and item.get("name") in missing_names
+        ]
         retry_prompt = (
             "The previous cast list was incomplete. Return JSON only with a cast array "
             "containing exactly one entry for every original name below, in the same order. "
@@ -236,14 +250,11 @@ def translate_work_for_images(
             '{"cast":[{"name":"original name","name_en":"English name",'
             '"design":"hair, clothing, eye color or fur pattern"}]}\n'
             "Missing original names and character attributes: "
-            + json.dumps(
-                {
-                    "missing_names": missing_names,
-                    "character_sheet": character_sheet,
-                    "previous_cast": returned_cast,
-                },
-                ensure_ascii=False,
-            )
+            + json.dumps({
+                "missing_names": missing_names,
+                "character_profiles": missing_profiles,
+                "previous_entries": previous_missing_cast,
+            }, ensure_ascii=False)
         )
         retry_translation = _request_translation_json(
             retry_prompt,
@@ -371,17 +382,20 @@ def generate_images_cli():
     pipeline = None
     generator = None
     output = None
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    torch_dtype = torch.bfloat16 if device == "mps" else torch.float32
+
     try:
         model_path_obj = Path(model_path)
         if model_path_obj.is_file() and model_path_obj.suffix.lower() in {".safetensors", ".ckpt"}:
             pipeline = StableDiffusionXLPipeline.from_single_file(
                 str(model_path_obj),
-                torch_dtype=torch.bfloat16,
+                torch_dtype=torch_dtype,
             )
         else:
             pipeline = StableDiffusionXLPipeline.from_pretrained(
                 model_path,
-                torch_dtype=torch.bfloat16,
+                torch_dtype=torch_dtype,
                 use_safetensors=True,
             )
         if lora_weight > 0:
@@ -389,19 +403,21 @@ def generate_images_cli():
                 raise ValueError("LoRAを有効にする場合はMANGA_LORA_PATHを指定してください")
             pipeline.load_lora_weights(lora_path, adapter_name="yumi")
             pipeline.set_adapters(["yumi"], adapter_weights=[lora_weight])
-        pipeline.guidance_scale = 4.5
-        pipeline.to("mps")
+        pipeline.to(device)
+        if device == "cpu":
+            pipeline.enable_attention_slicing()
 
         for panel_no, panel in panels:
             prompt = build_panel_prompt(panel)
             seed = args.seed + panel_no - 1
-            generator = torch.Generator(device="mps").manual_seed(seed)
+            generator = torch.Generator(device=device).manual_seed(seed)
             output = pipeline(
                 prompt=prompt,
                 negative_prompt=NEGATIVE_PROMPT,
                 height=512,
                 width=512,
                 num_inference_steps=35,
+                guidance_scale=4.5,
                 generator=generator,
             )
             image_path = output_dir / "panel-{}.png".format(panel_no)
