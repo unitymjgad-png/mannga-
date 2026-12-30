@@ -604,7 +604,8 @@ def attach_ip_adapter(pipeline, config: dict, torch_dtype, encoder_class=None):
     # image encoderはパイプライン生成時に渡す（公式手順）。ここで再読込すると
     # sdxl_models/image_encoder（ViT-bigG、Plus用ではない）を拾う恐れがある。
     pipeline.load_ip_adapter(
-        str(adapter.parent), weight_name=adapter.name, image_encoder_folder=None)
+        str(adapter.parent), subfolder="", weight_name=adapter.name,
+        image_encoder_folder=None)
     pipeline.set_ip_adapter_scale(config["scale"])
     return pipeline
 
