@@ -236,7 +236,7 @@ def test_ip_adapter_config_requires_both_paths(tmp_path):
         "MANGA_IP_ADAPTER_PATH": str(adapter),
         "MANGA_IP_ADAPTER_ENCODER": str(encoder),
     })
-    assert config["scale"] == 0.7
+    assert config["scale"] == 0.75
     with pytest.raises(ValueError, match="0から1"):
         image_generate.ip_adapter_config({
             "MANGA_IP_ADAPTER_PATH": str(adapter),
@@ -376,12 +376,12 @@ def test_composite_reference_images_side_by_side():
 
 
 def test_multi_reference_scale_is_weaker():
-    assert image_generate.multi_reference_scale({}, 0.7) == 0.35
-    assert image_generate.multi_reference_scale({}, 0.4) == 0.2
+    assert image_generate.multi_reference_scale({}, 0.75) == 0.45
+    assert image_generate.multi_reference_scale({}, 0.4) == 0.24
     assert image_generate.multi_reference_scale(
-        {"MANGA_IP_ADAPTER_MULTI_SCALE": "0.5"}, 0.7) == 0.5
+        {"MANGA_IP_ADAPTER_MULTI_SCALE": "0.5"}, 0.75) == 0.5
     assert image_generate.multi_reference_scale(
-        {"MANGA_IP_ADAPTER_MULTI_SCALE": "bad"}, 0.7) == 0.35
+        {"MANGA_IP_ADAPTER_MULTI_SCALE": "bad"}, 0.75) == 0.45
 
 
 def test_candidate_count_env():
@@ -420,5 +420,10 @@ def test_hair_tone_penalty_light_vs_dark():
     dark = Image.new("RGB", (400, 400), (30, 30, 30))
     prompt = "(light-toned long hair:1.25)"
     assert hair_tone_penalty(light, boxes, prompt)[0] < hair_tone_penalty(dark, boxes, prompt)[0]
-    assert hair_tone_penalty(dark, boxes, "(dark-toned medium hair:1.25)")[0] < 15
+    assert hair_tone_penalty(dark, boxes, "(dark-toned medium hair:1.25)")[0] < 20
     assert hair_tone_penalty(dark, boxes, "")[0] == 0
+    # 明暗両キャラのコマで両者とも暗髪なら、最大40点級の減点になる。
+    both_dark = hair_tone_penalty(
+        dark, [(60, 100, 160, 220), (240, 100, 340, 220)],
+        "(light-toned long hair:1.25), (dark-toned medium hair:1.25)")[0]
+    assert both_dark > 25
