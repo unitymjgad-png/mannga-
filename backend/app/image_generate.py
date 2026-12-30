@@ -467,12 +467,17 @@ def translate_work_for_images(
     return translated_work
 
 
-def _character_count_phrase(panel: dict) -> str:
+def _character_count_phrase(panel: dict, fixed_blocks=None) -> str:
     count = len([c for c in (panel.get("characters") or []) if str(c).strip()])
     if count == 1:
-        return "exactly one character, solo"
+        return "solo"
     if count == 2:
-        return "exactly two characters"
+        # Illustrious系は "1boy and 1girl, couple" 形式が人数を守りやすい。
+        tags = [b.split(",")[0].strip() for b in (fixed_blocks or [])]
+        genders = [t for t in tags if t in ("1boy", "1girl")]
+        if len(genders) == 2:
+            return "{} and {}, couple, two people only".format(*genders)
+        return "two people only"
     if count >= 3:
         return "exactly {} characters".format(count)
     return ""
@@ -511,7 +516,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
     except Exception:
         expression = ""
     parts = [
-        _character_count_phrase(panel),
+        _character_count_phrase(panel, fixed_blocks),
         CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
         expression,
         *fixed_blocks,
@@ -530,7 +535,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
     # 顔タイル化などの崩壊が起きる。長すぎる場合は定型句を落として短縮する。
     if len(prompt.split()) > 95:
         short_parts = [
-            _character_count_phrase(panel),
+            _character_count_phrase(panel, fixed_blocks),
             CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
             *fixed_blocks,
             description,
@@ -543,7 +548,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         # 描写の2文目以降を落とす（キャラ固定は先頭ブロックで担保）
         first_sentence = description.split(". ")[0]
         prompt = ", ".join(value for value in [
-            _character_count_phrase(panel),
+            _character_count_phrase(panel, fixed_blocks),
             CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
             *fixed_blocks,
             first_sentence,
