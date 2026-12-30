@@ -612,7 +612,7 @@ def draw_sfx(
         (text_x, text_y),
         sfx,
         font=font,
-        fill="#d52b32",
+        fill="#111111",
         stroke_width=3,
         stroke_fill="white",
     )
