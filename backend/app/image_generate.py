@@ -28,15 +28,15 @@ STAGE_CONFIG = {
         "style": "loose monochrome manga pencil rough, simple shapes, visible light construction lines, clear silhouette and readable gesture, minimal background detail",
     },
     "draft": {
-        "steps": 16, "size_scale": 0.75, "suffix": "-draft",
+        "steps": 16, "size_scale": 0.75, "suffix": "-draft", "strength": 0.65, "prev": "rough",
         "style": "monochrome manga underdrawing, defined contours, light pencil shading, clear facial features, simple background shapes",
     },
     "line": {
-        "steps": 24, "size_scale": 1.0, "suffix": "-line",
+        "steps": 24, "size_scale": 1.0, "suffix": "-line", "strength": 0.55, "prev": "draft",
         "style": "monochrome manga line art, clean ink outlines, detailed hair strands, minimal screentone, white background areas",
     },
     "final": {
-        "steps": 35, "size_scale": 1.0, "suffix": "",
+        "steps": 35, "size_scale": 1.0, "suffix": "", "strength": 0.45, "prev": "line",
         "style": "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading",
     },
 }
@@ -449,6 +449,16 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None) ->
     return ", ".join(value for value in parts if value)
 
 
+def previous_stage_image(output_dir, panel_number: int, stage: str):
+    """前段階の画像パス。あればimg2imgで線を足し、なければNone（txt2img）。"""
+    prev = STAGE_CONFIG.get(stage, {}).get("prev")
+    if not prev:
+        return None
+    path = Path(output_dir) / "panel-{}{}.png".format(
+        panel_number, STAGE_CONFIG[prev]["suffix"])
+    return path if path.exists() else None
+
+
 def generate_images_cli():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-json", required=True)
@@ -524,6 +534,7 @@ def generate_panel_images(
     *,
     torch_module=None,
     pipeline_class=None,
+    img2img_class=None,
     translator=None,
     environ=None,
     stage: str = "final",
@@ -587,16 +598,42 @@ def generate_panel_images(
                 image_height = max(64, int(image_height * scale) // 8 * 8)
             panel_seed = int(seed) + panel_number - 1
             generator = torch_module.Generator(device=device).manual_seed(panel_seed)
-            output = pipeline(
-                prompt=prompt,
-                negative_prompt=((ROUGH_NEGATIVE_PROMPT if stage in {"rough", "draft"} else NEGATIVE_PROMPT)
-                                 + (", " + negative_extra if negative_extra else "")),
-                height=image_height,
-                width=image_width,
-                num_inference_steps=STAGE_CONFIG[stage]["steps"],
-                guidance_scale=4.5,
-                generator=generator,
-            )
+            negative = ((ROUGH_NEGATIVE_PROMPT if stage in {"rough", "draft"} else NEGATIVE_PROMPT)
+                        + (", " + negative_extra if negative_extra else ""))
+            prev_image = previous_stage_image(output_dir, panel_number, stage)
+            used_img2img = False
+            if prev_image is not None:
+                # 前段階の絵を下敷きに線を足す（漫画の工程再現）。
+                # 同seed txt2imgより構図が保たれる。
+                try:
+                    if img2img_class is None:
+                        from diffusers import StableDiffusionXLImg2ImgPipeline as img2img_class
+                    from PIL import Image as PILImage
+                    base = PILImage.open(prev_image).convert("RGB").resize(
+                        (image_width, image_height))
+                    img2img = img2img_class(**pipeline.components)
+                    output = img2img(
+                        prompt=prompt,
+                        negative_prompt=negative,
+                        image=base,
+                        strength=STAGE_CONFIG[stage]["strength"],
+                        num_inference_steps=STAGE_CONFIG[stage]["steps"],
+                        guidance_scale=4.5,
+                        generator=generator,
+                    )
+                    used_img2img = True
+                except Exception:
+                    used_img2img = False
+            if not used_img2img:
+                output = pipeline(
+                    prompt=prompt,
+                    negative_prompt=negative,
+                    height=image_height,
+                    width=image_width,
+                    num_inference_steps=STAGE_CONFIG[stage]["steps"],
+                    guidance_scale=4.5,
+                    generator=generator,
+                )
             suffix = STAGE_CONFIG[stage]["suffix"]
             image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
             output.images[0].save(image_path)
@@ -607,6 +644,7 @@ def generate_panel_images(
                 "image_path": str(image_path),
                 "width": image_width,
                 "height": image_height,
+                "img2img": used_img2img,
             })
         return {
             "panels": results,
