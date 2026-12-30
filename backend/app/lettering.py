@@ -541,9 +541,18 @@ def choose_dialogue_position(
             face_area = max(1, (face[2] - face[0]) * (face[3] - face[1]))
             face_max_rate = max(face_max_rate, area / face_area)
         occupied_total = sum(overlap_area(position, box) for box in occupied)
+        # 吹き出し同士の最小間隔12px。接している配置は読み分けにくい。
+        gap_total = sum(
+            overlap_area(
+                position,
+                (box[0] - 12, box[1] - 12, box[2] + 12, box[3] + 12),
+            )
+            for box in occupied
+        )
         crossing = 0
         opposite = 0
         speaker_distance = 0
+        tail_excess = 0
         if speaker_face is not None:
             center = (position[0] + box_width // 2, position[1] + box_height // 2)
             face_center = ((speaker_face[0]+speaker_face[2])//2,
@@ -555,6 +564,15 @@ def choose_dialogue_position(
             if (center[0] - frame_center_x) * (face_center[0] - frame_center_x) <= 0 and center[0] != face_center[0]:
                 opposite = 1
             speaker_distance = abs(center[0] - face_center[0])
+            # しっぽ長さの上限: コマ対角の40%を超えたら超過分を減点し、
+            # 話者の顔へ寄せる圧力を強める（長すぎるしっぽは誰のセリフか
+            # 分からなくなる）。
+            tail_length = (
+                (center[0] - face_center[0]) ** 2
+                + (center[1] - face_center[1]) ** 2
+            ) ** 0.5
+            tail_limit = 0.4 * (width ** 2 + height ** 2) ** 0.5
+            tail_excess = int(max(0.0, tail_length - tail_limit))
         order_distance = abs(position[0] - ideal_x) + abs(position[1] - ideal_y) * 2
         return (
             1 if face_total > 0 else 0,
@@ -563,6 +581,8 @@ def choose_dialogue_position(
             1 if occupied_total > 0 else 0,
             occupied_total,
             crossing,
+            tail_excess,
+            gap_total,
             opposite,
             order_distance * 10 + speaker_distance * 4,
         )
@@ -572,6 +592,68 @@ def choose_dialogue_position(
 
 _ANIMEFACE_MODEL = None
 _ANIMEFACE_MODEL_PATH = ""
+
+
+def dedupe_dialogues(dialogue, seen=None):
+    """同じセリフの重複を除く。ページ単位で seen を共有できる。
+
+    セリフ清書で同じ文が2回出たり、前コマのセリフが繰り返されたり
+    すると漫画として読めなくなる。話者が違っても同一文は重複とみなす
+    （意図的な繰り返しは編集画面で手動配置されたものだけ残す）。
+    """
+    if seen is None:
+        seen = set()
+    result = []
+    for item in dialogue or []:
+        if not isinstance(item, dict):
+            result.append(item)
+            continue
+        text = str(item.get("text", "") or "").strip()
+        manual = item.get("x") is not None and item.get("y") is not None
+        if text and text in seen and not manual:
+            continue
+        if text:
+            seen.add(text)
+        result.append(item)
+    return result
+
+
+# 顔が写らなくてよい構図（風景・後ろ姿・小物寄り）。
+NO_FACE_OK_COMPOSITIONS = {"scenery", "establishing", "back_view", "object_closeup"}
+
+
+def audit_no_face(face_boxes, expected_count: int = 0, composition: str = "") -> list:
+    """人物がいるはずのコマで顔検出0件なら警告する。
+
+    首・服装だけの寄りや顔が画面外に切れたコマは、キャラ一貫性の
+    前に「誰か分からない」崩れ。再生成振り分けの対象にする。
+    顔検出が使えない環境では呼び出し側で判定を止めること
+    （face_detection_available を確認する）。
+    """
+    if expected_count <= 0 or face_boxes:
+        return []
+    if (composition or "") in NO_FACE_OK_COMPOSITIONS:
+        return []
+    return [{
+        "code": "no_face",
+        "message": "人物{}人のコマで顔が検出できない（顔なし寄り・画面外）".format(
+            expected_count
+        ),
+    }]
+
+
+def face_detection_available() -> bool:
+    """顔検出モデルが実際に使えるか。使えない環境で顔なし判定をしないため。"""
+    import os
+    try:
+        import ultralytics  # noqa: F401
+    except ImportError:
+        return False
+    model_path = os.getenv(
+        "MANGA_FACE_MODEL",
+        "/Users/an/workspace/models/yolov8x6_animeface.pt",
+    )
+    return Path(model_path).is_file()
 
 
 def detect_face_boxes(image: Image.Image) -> list:
