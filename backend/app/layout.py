@@ -141,11 +141,37 @@ def _remove_background(
 
 
 def _fit_image(source: Image.Image, width: int, height: int) -> Image.Image:
-    return ImageOps.contain(
+    # コマ枠を白帯なしで埋める（切り抜き配置）。
+    # 顔は上寄りに来ることが多いため、縦の切り抜き中心を少し上にする。
+    return ImageOps.fit(
         source,
         (max(1, width), max(1, height)),
-        Image.Resampling.LANCZOS,
+        method=Image.Resampling.LANCZOS,
+        centering=(0.5, 0.35),
     )
+
+
+def _fit_transform(
+    source: Image.Image, width: int, height: int
+) -> Tuple[float, float, float]:
+    """_fit_image の拡大率と切り抜き開始位置（正規化座標）を返す。
+
+    顔ボックスなどの正規化座標を、切り抜き後の位置へ変換するために使う。
+    戻り値は (scale_x, offset_x, offset_y)。y方向の拡大率は
+    scale_x * source.height / source.width * width / height で求まるため、
+    ここでは x 基準の値だけを返す。
+    """
+    width = max(1, width)
+    height = max(1, height)
+    source_ratio = source.width / max(1, source.height)
+    target_ratio = width / height
+    if source_ratio > target_ratio:
+        # 横が余る: 高さ基準で拡大し、左右を切り抜く
+        visible = target_ratio / source_ratio
+        return (1.0 / visible, (1.0 - visible) / 2.0, 0.0)
+    # 縦が余る: 幅基準で拡大し、上下を切り抜く（中心0.35）
+    visible = source_ratio / target_ratio
+    return (1.0, 0.0, (1.0 - visible) * 0.35)
 
 
 def _paint_base_panel(
@@ -182,12 +208,18 @@ def _paint_base_panel(
         image.paste(fitted, (paste_x, paste_y), fitted)
         if panel_image.mode == "RGBA":
             normalized_faces = detect_face_boxes(panel_image)
+            scale_x, offset_x, offset_y = _fit_transform(
+                panel_image, fitted.width, fitted.height
+            )
+            source_ratio = panel_image.width / max(1, panel_image.height)
+            target_ratio = fitted.width / max(1, fitted.height)
+            scale_y = scale_x * source_ratio / target_ratio
             face_boxes = [
                 (
-                    paste_x + int(left * fitted.width),
-                    paste_y + int(top * fitted.height),
-                    paste_x + int(right * fitted.width),
-                    paste_y + int(bottom * fitted.height),
+                    paste_x + int((left - offset_x) * scale_x * fitted.width),
+                    paste_y + int((top - offset_y) * scale_y * fitted.height),
+                    paste_x + int((right - offset_x) * scale_x * fitted.width),
+                    paste_y + int((bottom - offset_y) * scale_y * fitted.height),
                 )
                 for left, top, right, bottom in normalized_faces
             ]
@@ -303,7 +335,12 @@ def render_generated_page(
             panel_image = images_by_number.get(index + 1)
             if panel_image and _is_breakout(panel):
                 cutout = _remove_background(panel_image, remove, session)
-                target = _fit_image(cutout, frame.width, frame.height)
+                # はみ出し用切り抜きは人物全体を残すため contain のまま
+                target = ImageOps.contain(
+                    cutout,
+                    (frame.width, frame.height),
+                    Image.Resampling.LANCZOS,
+                )
                 target = target.resize(
                     (
                         max(1, int(target.width * BREAKOUT_SCALE)),
