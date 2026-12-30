@@ -206,6 +206,11 @@ def _paint_base_panel(
         paste_x = frame.x + (frame.width - fitted.width) // 2
         paste_y = frame.y + (frame.height - fitted.height) // 2
         image.paste(fitted, (paste_x, paste_y), fitted)
+        if breakout:
+            # はみ出し切り抜きを重ねるため、土台側の人物が二重に見えないよう
+            # 背景を白くフェードさせる
+            fade = Image.new("RGBA", (frame.width - 10, frame.height - 10), (255, 255, 255, 150))
+            image.paste(fade, (paste_x, paste_y), fade)
         if panel_image.mode == "RGBA":
             normalized_faces = detect_face_boxes(panel_image)
             scale_x, offset_x, offset_y = _fit_transform(
