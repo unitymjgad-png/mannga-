@@ -657,9 +657,9 @@ CANDIDATE_AUDIT_PENALTIES = {
     "split_face": 45,
     "split_screen": 45,
     "no_face": 40,
-    "extreme_closeup": 35,
+    "extreme_closeup": 45,
     "too_many_faces": 30,
-    "ghost_double": 25,
+    "ghost_double": 35,
 }
 
 
@@ -699,7 +699,10 @@ def hair_tone_penalty(image, boxes, prompt: str = ""):
     for i, value in enumerate(observed):
         target = targets[min(i, len(targets) - 1)] if len(targets) > 1 else targets[0]
         pairs.append(abs(value - target))
-    penalty = min(30.0, sum(pairs) / len(pairs) / 4.0)
+    # 最大40点級。平均だけでなく最悪のずれも効かせる（明暗両キャラの
+    # コマで両者とも暗髪だと平均では薄まり、候補間の差が出なかった）。
+    average = sum(pairs) / len(pairs)
+    penalty = min(40.0, (average + max(pairs)) / 2.0 / 2.5)
     return penalty, means
 
 
@@ -837,16 +840,16 @@ def ip_adapter_config(environ) -> Optional[dict]:
 
     MANGA_IP_ADAPTER_PATH: ip-adapter-plus_sdxl_vit-h.safetensors のパス
     MANGA_IP_ADAPTER_ENCODER: CLIP ViT-H image_encoder ディレクトリ
-    MANGA_IP_ADAPTER_SCALE: 参照の強さ（既定0.7、0で無効）。
+    MANGA_IP_ADAPTER_SCALE: 参照の強さ（既定0.75、0で無効）。
     実機比較（単独コマ同一seed）: 0.4でも髪型は保たれたが0.8の方が
-    設定画の髪の形に近かった。0.85超は場面指示を無視し始めるため0.7。
+    設定画の髪の形に近かった。0.85超は場面指示を無視し始めるため0.75。
     """
     adapter_path = str(environ.get("MANGA_IP_ADAPTER_PATH", "") or "").strip()
     encoder_path = str(environ.get("MANGA_IP_ADAPTER_ENCODER", "") or "").strip()
     if not adapter_path or not encoder_path:
         return None
     try:
-        scale = float(environ.get("MANGA_IP_ADAPTER_SCALE", "0.7"))
+        scale = float(environ.get("MANGA_IP_ADAPTER_SCALE", "0.75"))
     except (TypeError, ValueError) as error:
         raise ValueError("MANGA_IP_ADAPTER_SCALEは数値で指定してください") from error
     if not 0.0 <= scale <= 1.0:
@@ -937,7 +940,11 @@ def composite_reference_images(images):
 
 
 def multi_reference_scale(environ, base_scale: float) -> float:
-    """複数キャラ参照時のscale。既定は単独の半分（上限0.35）。"""
+    """複数キャラ参照時のscale。既定は単独の0.6倍（上限0.45）。
+
+    0.35では複数コマの髪明度が両者とも暗側へ寄り、単独コマの
+    明るい髪と不一致だったため引き上げた。混線が出たら環境変数で下げる。
+    """
     raw = str((environ or {}).get("MANGA_IP_ADAPTER_MULTI_SCALE", "") or "").strip()
     if raw:
         try:
@@ -946,7 +953,7 @@ def multi_reference_scale(environ, base_scale: float) -> float:
             value = -1.0
         if 0.0 <= value <= 1.0:
             return value
-    return min(0.35, base_scale * 0.5)
+    return round(min(0.45, base_scale * 0.6), 4)
 
 
 def build_reference_prompt(design: dict) -> str:
