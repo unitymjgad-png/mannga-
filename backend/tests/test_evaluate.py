@@ -69,3 +69,32 @@ def test_score_caps_no_change_when_consistent():
               "読み順": 95, "話のつながり": 70}
     adjusted, caps = apply_score_caps(scores, {k: "問題なし" for k in SCORE_KEYS}, "")
     assert adjusted == scores and caps == []
+
+
+def test_merge_geometry_audits_routes_split_face_to_regenerate():
+    from backend.app.evaluate import merge_geometry_audits
+    result = {
+        "scores": {"顔の一貫性": 90, "手・体の崩れ": 85, "吹き出しの被り": 90,
+                   "読み順": 95, "話のつながり": 80},
+        "failed_panels": [], "detail": "問題なし", "score_caps": [],
+    }
+    audits = [{"panel_no": 3, "code": "split_face",
+               "message": "顔が分割されて描かれている疑いがあります（再生成推奨）"}]
+    merged = merge_geometry_audits(result, audits)
+    assert merged["failed_panels"] == [3]
+    assert merged["scores"]["顔の一貫性"] == 59
+    assert any(a["action"] == "regenerate_panels"
+               for a in merged["repair_actions"])
+    assert "幾何監査" in merged["detail"]
+
+
+def test_merge_geometry_audits_empty_is_noop():
+    from backend.app.evaluate import merge_geometry_audits
+    result = {"scores": {"顔の一貫性": 90}, "failed_panels": [1]}
+    assert merge_geometry_audits(result, []) is result
+
+
+def test_negative_prompt_covers_text_and_split_face_artifacts():
+    from backend.app.image_generate import NEGATIVE_PROMPT
+    for word in ("gibberish text", "kanji", "logo", "split face", "diptych"):
+        assert word in NEGATIVE_PROMPT
