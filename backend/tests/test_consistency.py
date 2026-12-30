@@ -164,3 +164,16 @@ def test_character_block_does_not_span_sentences():
     })
     assert "shoes. Natural" not in block["prompt_block"]
     assert "(Dark brown medium hair:1.15)" in block["prompt_block"]
+
+
+def test_monochrome_tone_text_converts_hair_color_to_tone():
+    from backend.app.consistency import monochrome_tone_text
+    assert monochrome_tone_text("Bright pink long hair") == "light-toned long hair"
+    assert monochrome_tone_text("bright pink hair, long skirt") == \
+        "light-toned hair, long skirt"
+    assert monochrome_tone_text("dark brown hair") == "dark-toned hair"
+    assert monochrome_tone_text("black hair, blue eyes") == \
+        "dark-toned hair, medium-toned eyes"
+    assert monochrome_tone_text("light blue sweater") == "light-toned sweater"
+    # 色名でない語は変えない
+    assert monochrome_tone_text("long straight hair") == "long straight hair"
