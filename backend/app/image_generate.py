@@ -115,8 +115,21 @@ COMPOSITION_NEGATIVE = {
 }
 
 
+# 構図指定に関わらず止める崩れ。wide_shotでも目の巨大クローズアップが
+# 再発したため（実機目視）、寄り以外のコマにも名指しで入れる。
+GLOBAL_COMPOSITION_NEGATIVE = (
+    "extreme close-up, macro shot, single eye, one eye only, giant eye, "
+    "eyes filling the frame, face filling the whole frame, "
+    "ghosting, double exposure, duplicated face, afterimage"
+)
+
+
 def composition_negative(panel: dict) -> str:
-    return COMPOSITION_NEGATIVE.get(str(panel.get("composition", "")), "")
+    composition = str(panel.get("composition", ""))
+    specific = COMPOSITION_NEGATIVE.get(composition, "")
+    if composition in {"detail", "object_closeup"}:
+        return specific
+    return ", ".join(v for v in (GLOBAL_COMPOSITION_NEGATIVE, specific) if v)
 
 def _import_sibling(name):
     """相対import。CLIとして直接実行された場合は同フォルダから読み込む。
@@ -174,6 +187,8 @@ def frame_aspects_for_pages(pages: list) -> dict:
     try:
         _layout = _import_sibling("layout")
         TEMPLATES, choose_template = _layout.TEMPLATES, _layout.choose_template
+        reshape_frames = _layout.reshape_frames
+        weighted_frames = _layout.weighted_frames
     except Exception:
         return {}
     aspects = {}
@@ -183,7 +198,12 @@ def frame_aspects_for_pages(pages: list) -> dict:
         if not panels:
             continue
         try:
-            frames = TEMPLATES[choose_template(len(panels))]
+            template_id = choose_template(len(panels))
+            frames = TEMPLATES[template_id]
+            # 生成後のレイアウト（reshape+重要度加重）と同じ枠で生成する。
+            # 形変更を生成後に行うと切り抜きで劣化するため、生成前に確定。
+            if template_id.startswith("dynamic-"):
+                frames = weighted_frames(reshape_frames(frames, panels), panels)
         except Exception:
             offset += len(panels)
             continue
