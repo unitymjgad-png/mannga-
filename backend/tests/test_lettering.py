@@ -55,3 +55,23 @@ def test_anime_face_detector_missing_model_falls_back_to_no_faces(monkeypatch, t
     # 顔検出モデルがなくてもレンダリングを止めず、顔なし配置に落とす
     assert lettering.detect_face_boxes(Image.new("RGB", (10, 10))) == []
 
+
+
+def test_face_overlap_never_chosen_when_free_candidate_exists():
+    from backend.app.lettering import choose_dialogue_position
+    face = (451, 390, 517, 454)
+    pos = choose_dialogue_position(
+        (0, 0, 540, 730), 161, 111, [face],
+        reading_index=0, reading_count=3, speaker_face=face)
+    overlap_x = max(0, min(pos[0] + 161, face[2]) - max(pos[0], face[0]))
+    overlap_y = max(0, min(pos[1] + 111, face[3]) - max(pos[1], face[1]))
+    assert overlap_x * overlap_y == 0
+
+
+def test_split_face_pair_detected_and_two_people_not_flagged():
+    from backend.app.lettering import audit_split_faces
+    split = [(100, 100, 145, 220), (147, 102, 192, 222)]
+    assert any(w["code"] == "split_face" for w in audit_split_faces(split, 1, 540))
+    two_people = [(80, 100, 180, 240), (320, 100, 420, 240)]
+    assert not any(w["code"] == "split_face"
+                   for w in audit_split_faces(two_people, 2, 540))
