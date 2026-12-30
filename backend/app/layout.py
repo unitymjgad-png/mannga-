@@ -76,6 +76,30 @@ def choose_template(panel_count: int, requested: str = "") -> str:
     return "4-grid"
 
 
+def dialogue_text_length(panel: Dict) -> int:
+    """コマ内セリフの総文字数。吹き出し面積の目安に使う。"""
+    dialogue = panel.get("dialogue") or panel.get("draft_dialogue") or []
+    total = 0
+    for item in dialogue:
+        if isinstance(item, dict):
+            total += len(str(item.get("text", "") or ""))
+        else:
+            total += len(str(item or ""))
+    return total
+
+
+def dialogue_weight(panel: Dict) -> float:
+    """セリフ量によるコマ拡大倍率。長文ほど吹き出し面積を確保する。
+
+    漫画では長めの文章に合わせてコマ自体を大きくする（横型・縦型の
+    変更も含む）。10字以下は等倍、100字以上で1.6倍を上限とする。
+    """
+    chars = dialogue_text_length(panel)
+    if chars <= 10:
+        return 1.0
+    return min(1.6, 1.0 + (chars - 10) * 0.008)
+
+
 def panel_importance(panel: Dict) -> float:
     """コマの重要度。見せ場ほど大きく、間・転換ほど小さくする目安。"""
     weight = {"large": 1.6, "medium": 1.15, "normal": 1.0, "small": 0.7}.get(
@@ -89,6 +113,7 @@ def panel_importance(panel: Dict) -> float:
     dialogue = panel.get("dialogue") or panel.get("draft_dialogue") or []
     if len(dialogue) >= 2:
         weight *= 1.1
+    weight *= dialogue_weight(panel)
     return weight
 
 
@@ -101,6 +126,9 @@ def weighted_frames(frames: List[PanelFrame], panels: List[Dict]) -> List[PanelF
     if len(frames) != len(panels) or len(frames) < 2:
         return list(frames)
     weights = [panel_importance(panel) for panel in panels]
+    # 長文セリフのコマは通常より大きく広げてよい（吹き出し面積の確保）
+    caps = [1.6 if dialogue_text_length(panel) >= 40 else 1.35
+            for panel in panels]
     rows: Dict[int, List[int]] = {}
     for index, frame in enumerate(frames):
         rows.setdefault(frame.y, []).append(index)
@@ -112,7 +140,8 @@ def weighted_frames(frames: List[PanelFrame], panels: List[Dict]) -> List[PanelF
         members = rows[y]
         base = frames[members[0]].height
         avg = sum(weights[i] for i in members) / len(members)
-        row_weights.append(base * min(1.35, max(0.75, avg)))
+        row_cap = max(caps[i] for i in members)
+        row_weights.append(base * min(row_cap, max(0.75, avg)))
     scale = total_height / sum(row_weights)
     result: List[Optional[PanelFrame]] = [None] * len(frames)
     y_cursor = row_ys[0]
@@ -126,7 +155,8 @@ def weighted_frames(frames: List[PanelFrame], panels: List[Dict]) -> List[PanelF
         left_edge = min(frames[i].x for i in members)
         right_edge = max(frames[i].x + frames[i].width for i in members)
         gaps = (right_edge - left_edge) - total_width
-        raw = [frames[i].width * min(1.35, max(0.75, weights[i])) for i in members]
+        raw = [frames[i].width * min(caps[i], max(0.75, weights[i]))
+               for i in members]
         width_scale = total_width / sum(raw)
         widths = [max(80, int(round(value * width_scale))) for value in raw]
         widths[-1] += total_width - sum(widths)
