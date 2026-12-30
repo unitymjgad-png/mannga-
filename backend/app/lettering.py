@@ -436,8 +436,30 @@ def choose_dialogue_position(
         (mid_x, max_y),
         (min_x, max_y),
     ]
-    faces = list(face_boxes)
+    # 顔は髪・額まで含めて避けるため少し膨らませる
+    faces = []
+    for fx0, fy0, fx1, fy1 in face_boxes:
+        pad_x = max(6, int((fx1 - fx0) * 0.08))
+        pad_y = max(6, int((fy1 - fy0) * 0.08))
+        faces.append((fx0 - pad_x, fy0 - pad_y, fx1 + pad_x, fy1 + pad_y))
     occupied = list(occupied_boxes)
+    # 9点格子だけでは顔の脇の空きに入れない。顔・既存吹き出しの四辺に
+    # 接する位置と細格子を候補に足す。
+    def _clamp(v, lo, hi):
+        return max(lo, min(hi, v))
+    for bx0, by0, bx1, by1 in faces + occupied:
+        for cx in (bx0 - box_width, bx1, bx0, bx1 - box_width):
+            for cy in (by0 - box_height, by1, by0, by1 - box_height):
+                candidates.append((_clamp(cx, min_x, max_x), _clamp(cy, min_y, max_y)))
+    step = 40
+    gx = min_x
+    while gx <= max_x:
+        gy = min_y
+        while gy <= max_y:
+            candidates.append((gx, gy))
+            gy += step
+        gx += step
+    candidates = list(dict.fromkeys(candidates))
 
     # 読み順の理想位置: 1つ目は右上、最後は左下、その間は対角上に並ぶ
     if reading_count > 1:
@@ -472,31 +494,41 @@ def choose_dialogue_position(
                 return True
         return False
 
-    def position_score(position: Tuple[int, int]) -> float:
-        overlap = sum(overlap_area(position, face) * 2 for face in faces) + sum(
-            overlap_area(position, box) * 3 for box in occupied
-        )
+    def position_score(position: Tuple[int, int]):
+        # 辞書式スコア: 顔被りは他の何より優先して避ける。
+        # 単一数値だと読み順・話者近接の罰が顔被りを上回ってしまう。
+        face_overlaps = [overlap_area(position, face) for face in faces]
+        face_total = sum(face_overlaps)
+        face_max_rate = 0.0
+        for face, area in zip(faces, face_overlaps):
+            face_area = max(1, (face[2] - face[0]) * (face[3] - face[1]))
+            face_max_rate = max(face_max_rate, area / face_area)
+        occupied_total = sum(overlap_area(position, box) for box in occupied)
+        crossing = 0
+        opposite = 0
+        speaker_distance = 0
         if speaker_face is not None:
-            # しっぽ（吹き出し中心→話者の顔）が他の顔・既存吹き出しを
-            # 横切ると誰のセリフか分からなくなるため重く罰する。
-            # 話者と同じ側に置く配置が自然に選ばれる。
             center = (position[0] + box_width // 2, position[1] + box_height // 2)
             face_center = ((speaker_face[0]+speaker_face[2])//2,
                            (speaker_face[1]+speaker_face[3])//2)
             blockers = [f for f in faces if f != speaker_face] + occupied
             crossing = sum(1 for b in blockers
                            if _segment_crosses_box(center, face_center, b))
-            overlap += crossing * box_width * box_height
-            # 話者と反対側に置くとしっぽが長く交差しやすい
             frame_center_x = x + width / 2
-            if (center[0] - frame_center_x) * (face_center[0] - frame_center_x) < 0:
-                overlap += box_width * box_height // 4
-            # しっぽは短いほど読みやすい。話者から横に離れるほど罰する
-            overlap += abs(center[0] - face_center[0]) * box_height // 2
-        # 顔回避（面積）より弱く、読み順の崩れを罰する
-        # 縦の順番（段）が崩れると読み順が迷うため、縦ずれを重く罰する
+            if (center[0] - frame_center_x) * (face_center[0] - frame_center_x) <= 0 and center[0] != face_center[0]:
+                opposite = 1
+            speaker_distance = abs(center[0] - face_center[0])
         order_distance = abs(position[0] - ideal_x) + abs(position[1] - ideal_y) * 2
-        return overlap + order_distance * 10
+        return (
+            1 if face_total > 0 else 0,
+            round(face_max_rate, 4),
+            face_total,
+            1 if occupied_total > 0 else 0,
+            occupied_total,
+            crossing,
+            opposite,
+            order_distance * 10 + speaker_distance * 4,
+        )
 
     return min(candidates, key=position_score)
 
@@ -616,3 +648,43 @@ def draw_sfx(
         stroke_width=3,
         stroke_fill="white",
     )
+
+
+def audit_split_faces(face_boxes, expected_count: int = 0, frame_width: int = 0) -> list:
+    """コマ内分割顔（1つの顔が縦に割れて描かれる）の幾何判定。
+
+    半顔ペア: 縦範囲が大きく重なり、高さが近く、横に隣接し、各々が細いのに
+    合併すると顔らしい縦横比になる。2人の正常な顔を誤検出しないよう保守的に。
+    """
+    warnings = []
+    boxes = [tuple(b) for b in (face_boxes or [])]
+    if expected_count and len(boxes) > expected_count + 1:
+        warnings.append({
+            "code": "too_many_faces",
+            "message": "顔が{}件検出されました（登場人物{}人）".format(
+                len(boxes), expected_count),
+        })
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
+            a, b = boxes[i], boxes[j]
+            if a[0] > b[0]:
+                a, b = b, a
+            ha, hb = a[3] - a[1], b[3] - b[1]
+            wa, wb = a[2] - a[0], b[2] - b[0]
+            if min(ha, hb) <= 0 or min(wa, wb) <= 0:
+                continue
+            vertical_overlap = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+            gap = b[0] - a[2]
+            merged_w = b[2] - a[0]
+            merged_h = max(a[3], b[3]) - min(a[1], b[1])
+            if (vertical_overlap >= 0.7 * min(ha, hb)
+                    and abs(ha - hb) <= 0.2 * max(ha, hb)
+                    and -0.3 * min(wa, wb) <= gap <= max(12, 0.05 * (frame_width or merged_w))
+                    and wa / ha < 0.55 and wb / hb < 0.55
+                    and 0.7 <= merged_w / max(1, merged_h) <= 1.3):
+                warnings.append({
+                    "code": "split_face",
+                    "message": "顔が分割されて描かれている疑いがあります（再生成推奨）",
+                })
+                return warnings
+    return warnings
