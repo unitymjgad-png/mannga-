@@ -32,7 +32,7 @@ def _scenario():
 
 def test_character_block_puts_must_keep_first_and_splits_negative():
     block = build_character_block(_scenario()["character_designs"][0])
-    assert block["prompt_block"].startswith("Hero, red ribbon, round glasses")
+    assert block["prompt_block"].startswith("1girl, Hero, red ribbon, round glasses")
     assert block["negative_block"] == "long hair, hat"
     assert block["reference_image"] == "refs/hero.png"
 
@@ -125,3 +125,18 @@ def test_character_block_shortens_long_must_keep_clauses():
     assert "Dark brown medium hair" in block["prompt_block"]
     assert "grey knit sweater" in block["prompt_block"]
     assert "khaki pants" in block["prompt_block"]
+
+
+def test_character_block_adds_count_gender_tag_from_clothing():
+    girl = build_character_block({
+        "name": "蒼音", "name_en": "Aoi",
+        "design": "Bright pink long hair, light blue sweater, long skirt",
+        "must_keep": "Bright pink long hair, long skirt",
+    })
+    assert girl["prompt_block"].startswith("1girl, Aoi")
+    boy = build_character_block({
+        "name": "春樹", "name_en": "Haruki",
+        "design": "Dark brown medium hair, grey knit sweater, khaki pants",
+        "must_keep": "Dark brown medium hair, khaki pants",
+    })
+    assert boy["prompt_block"].startswith("1boy, Haruki")
