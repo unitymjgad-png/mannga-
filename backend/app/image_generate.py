@@ -14,6 +14,7 @@ NEGATIVE_PROMPT = (
     "extra people, extra animals, duplicate characters, bad hands, extra fingers, missing fingers, deformed hands, "
     "fused fingers, too many fingers, bad anatomy, deformed limbs, extra limbs, missing limbs, "
     "poorly drawn face, asymmetrical eyes, cross-eyed, cropped head, out of frame, "
+    "child, teenager, school uniform, young-looking, "
     "comic page, panel borders, gutters, multiple panels, split screen, storyboard, "
     "collage, tiled image, repeated subjects, duplicate, character sheet, model sheet, "
     "turnaround, character lineup, multiple poses, same character twice"
