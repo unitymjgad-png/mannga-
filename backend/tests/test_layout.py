@@ -235,7 +235,7 @@ def test_build_panel_prompt():
     }
     prompt = build_panel_prompt(panel)
 
-    assert "masterpiece, best quality" in prompt
+    assert "monochrome" in prompt
     assert "Japanese manga ink style" in prompt
     assert "cat notices a wallet" in prompt
     assert "white and gray tabby cat" in prompt
@@ -292,7 +292,7 @@ def test_translate_work_for_images_uses_validated_local_translation(monkeypatch)
     assert "(a short-haired house cat)" not in description
     assert "(an adult cat owner)" not in description
     assert "猫が財布を見つける" in captured["prompt"]
-    assert "wide establishing shot" in captured["prompt"]
+    assert "medium wide shot" in captured["prompt"]
     assert captured["keep_alive"] == 0
     assert translated["scenario_json"]["character_designs"][0]["design"] == "an adult cat owner"
     assert work["scenario_json"]["pages"][0]["panels"][0].get(
