@@ -19,6 +19,29 @@ NEGATIVE_PROMPT = (
     "collage, tiled image, repeated subjects, duplicate, character sheet, model sheet, "
     "turnaround, character lineup, multiple poses, same character twice"
 )
+# 段階的に線を足す多段階生成: ラフ→下描き→線画→仕上げ。
+# 同じseedで段階を進めることで構図を保ちながら線と陰影を足していく。
+# 各段階は個別ファイルに保存され、確認・差し戻しができる。
+STAGE_CONFIG = {
+    "rough": {
+        "steps": 8, "size_scale": 0.5, "suffix": "-rough",
+        "style": "loose monochrome manga pencil rough, simple shapes, visible light construction lines, clear silhouette and readable gesture, minimal background detail",
+    },
+    "draft": {
+        "steps": 16, "size_scale": 0.75, "suffix": "-draft",
+        "style": "monochrome manga underdrawing, defined contours, light pencil shading, clear facial features, simple background shapes",
+    },
+    "line": {
+        "steps": 24, "size_scale": 1.0, "suffix": "-line",
+        "style": "monochrome manga line art, clean ink outlines, detailed hair strands, minimal screentone, white background areas",
+    },
+    "final": {
+        "steps": 35, "size_scale": 1.0, "suffix": "",
+        "style": "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading",
+    },
+}
+STAGES = tuple(STAGE_CONFIG)
+
 ROUGH_NEGATIVE_PROMPT = (
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
     "extra people, duplicate characters, extra fingers, deformed hands, "
@@ -396,14 +419,9 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None) ->
     description = panel.get("image_description_en")
     if not description:
         raise ValueError("画像生成前にコマ描写を英訳してください")
-    if stage not in {"rough", "final"}:
-        raise ValueError("画像生成段階はroughまたはfinalにしてください")
-    style = (
-        "loose monochrome manga pencil rough, simple shapes, visible light construction lines, "
-        "clear silhouette and readable gesture, minimal background detail"
-        if stage == "rough"
-        else "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading"
-    )
+    if stage not in STAGE_CONFIG:
+        raise ValueError("画像生成段階はrough/draft/line/finalにしてください")
+    style = STAGE_CONFIG[stage]["style"]
     fixed_blocks = []
     if bible:
         try:
@@ -437,7 +455,7 @@ def generate_images_cli():
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--panel-no", type=int, action="append")
-    parser.add_argument("--stage", choices=["rough", "final"], default="final")
+    parser.add_argument("--stage", choices=list(STAGES), default="final")
     args = parser.parse_args()
 
     with open(args.work_json, "r", encoding="utf-8") as handle:
@@ -518,8 +536,8 @@ def generate_panel_images(
     if translator is None:
         translator = translate_work_for_images
     environ = os.environ if environ is None else environ
-    if stage not in {"rough", "final"}:
-        raise ValueError("画像生成段階はroughまたはfinalにしてください")
+    if stage not in STAGE_CONFIG:
+        raise ValueError("画像生成段階はrough/draft/line/finalにしてください")
 
     translated_work = translator(work)
     scenario = translated_work["scenario_json"]
@@ -563,21 +581,23 @@ def generate_panel_images(
                     negative_extra = ""
             frame_width, frame_height = aspects.get(panel_number, (0, 0))
             image_width, image_height = panel_image_size(frame_width, frame_height)
-            if stage == "rough":
-                image_width, image_height = image_width // 2, image_height // 2
+            scale = STAGE_CONFIG[stage]["size_scale"]
+            if scale != 1.0:
+                image_width = max(64, int(image_width * scale) // 8 * 8)
+                image_height = max(64, int(image_height * scale) // 8 * 8)
             panel_seed = int(seed) + panel_number - 1
             generator = torch_module.Generator(device=device).manual_seed(panel_seed)
             output = pipeline(
                 prompt=prompt,
-                negative_prompt=((ROUGH_NEGATIVE_PROMPT if stage == "rough" else NEGATIVE_PROMPT)
+                negative_prompt=((ROUGH_NEGATIVE_PROMPT if stage in {"rough", "draft"} else NEGATIVE_PROMPT)
                                  + (", " + negative_extra if negative_extra else "")),
                 height=image_height,
                 width=image_width,
-                num_inference_steps=8 if stage == "rough" else 35,
+                num_inference_steps=STAGE_CONFIG[stage]["steps"],
                 guidance_scale=4.5,
                 generator=generator,
             )
-            suffix = "-rough" if stage == "rough" else ""
+            suffix = STAGE_CONFIG[stage]["suffix"]
             image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
             output.images[0].save(image_path)
             results.append({
