@@ -248,3 +248,31 @@
 - Fix AI Hands（ArtificialGuy）: https://artificialguy.com/blog/fixing-hands-ai-images/
 - How to Fix Bad Hands and Extra Fingers in Stable Diffusion: https://phonediffusion.com/guides/posts/how-to-fix-bad-hands-and-extra-fingers-in-stable-diffusion
 - Why AI Image Generators Make Six-Fingered Hands（Lateast）: https://lateast.com/post-details/why-ai-image-generator-six-fingered-hands
+
+## 参考リポジトリ調査（2026-12-31）
+
+コードのコピーはせず、設計アイデアのみ参考にした。ライセンス確認済み。
+
+| リポジトリ | ライセンス | 取り入れるアイデア |
+|---|---|---|
+| new-sankaku/manga-editor-desu | GPL-3.0 | タスク別バックエンド振り分け、プロンプトキュー、自動保存と復旧 |
+| ketle-man/comfyui-comic-creator | MIT | 重要度加重の自動レイアウト、吹き出し自動サイジングと禁則、壊れたJSONの段階的復旧 |
+| stockedge/manga-generator | MIT | 生成前audit（moment/before/after/手の保持物/小道具状態）、seal/reopen、顔の3特徴固定 |
+| jbilcke-hf/ai-comic-factory | Apache-2.0（アーカイブ済み） | LLM/描画エンジンの分離と設定差し替え |
+| potechitakusan/MangaAgentsStudio-A | MIT | レイアウト案3案+根拠提示、シーン監修観点リスト |
+| FURUYAN1234/ai-voice-comic-maker | MIT | 文字の役割検証ゲート、失敗種別による再試行制御 |
+| comic-git/comic_git | 確認できず（流用しない） | なし（公開前提のため） |
+| sa-san10/nyamuru-manga-name-studio | MIT（作者記事で確認） | ネーム中間表現の三層分離、絶対座標指定、判断基準の明文化 |
+| FURUYAN1234/story-maker | MIT | 多軸ランダム化+ロック、反復回避ネガティブ注入、改稿受け入れ条件の機械検査 |
+
+組み込み優先順: 生成前audit、ネーム中間表現の三層化と絶対座標化、重要度加重レイアウトと吹き出し自動サイジング、レイアウト案3案提示、多軸ランダム化。
+
+出典:
+- https://github.com/new-sankaku/manga-editor-desu
+- https://github.com/ketle-man/comfyui-comic-creator
+- https://github.com/stockedge/manga-generator
+- https://github.com/jbilcke-hf/ai-comic-factory
+- https://github.com/potechitakusan/MangaAgentsStudio-A
+- https://github.com/FURUYAN1234/ai-voice-comic-maker
+- https://zenn.dev/sa_san10/articles/76cf585b6e0cfc
+- https://github.com/FURUYAN1234/story-maker
