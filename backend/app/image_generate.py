@@ -862,20 +862,25 @@ def generate_panel_images(
             reference_path = None
             reference_kwargs = {}
             # 複数キャラのコマに単一参照を渡すと顔タイル化・混線が起きるため、
-            # IP-Adapter参照は単独キャラのコマだけに使う（実機で確認）。
-            if ip_config is not None and len(panel.get("characters") or []) <= 1:
+            # IP-Adapter参照は単独キャラのコマだけに効かせる（実機で確認）。
+            # 接続済みパイプラインは毎回image_embedsが必須なので、
+            # 複数キャラでは白画像＋scale 0で無効化する。
+            if ip_config is not None:
+                from PIL import Image as PILImage
+                char_count = len(panel.get("characters") or [])
                 reference_path = reference_image_for_panel(
                     panel, scenario, output_dir, environ)
-                if reference_path:
-                    from PIL import Image as PILImage
+                if reference_path and char_count <= 1:
                     reference_kwargs["ip_adapter_image"] = crop_reference_image(
                         PILImage.open(reference_path).convert("RGB"))
-                    # 複数キャラのコマは参照が混線しやすいので弱める。
-                    char_count = len(panel.get("characters") or [])
-                    if hasattr(pipeline, "set_ip_adapter_scale"):
-                        pipeline.set_ip_adapter_scale(
-                            ip_config["scale"] if char_count <= 1
-                            else round(ip_config["scale"] * 0.5, 3))
+                    scale = ip_config["scale"]
+                else:
+                    reference_kwargs["ip_adapter_image"] = PILImage.new(
+                        "RGB", (512, 512), "white")
+                    scale = 0.0
+                    reference_path = None
+                if hasattr(pipeline, "set_ip_adapter_scale"):
+                    pipeline.set_ip_adapter_scale(scale)
             used_img2img = False
             if prev_image is not None:
                 # 前段階の絵を下敷きに線を足す（漫画の工程再現）。
