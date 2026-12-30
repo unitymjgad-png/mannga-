@@ -288,8 +288,9 @@ def test_translate_work_for_images_uses_validated_local_translation(monkeypatch)
     description = translated["scenario_json"]["pages"][0]["panels"][0][
         "image_description_en"
     ]
-    assert "cat (a short-haired house cat)" in description
-    assert "owner (an adult cat owner)" in description
+    # 設計文は描写に括弧注入しない（固定ブロックの短いタグ列で注入する）
+    assert "(a short-haired house cat)" not in description
+    assert "(an adult cat owner)" not in description
     assert "猫が財布を見つける" in captured["prompt"]
     assert "wide establishing shot" in captured["prompt"]
     assert captured["keep_alive"] == 0
@@ -342,7 +343,8 @@ def test_translate_work_for_images_reuses_saved_character_designs(monkeypatch):
     assert translated["scenario_json"]["character_designs"][0]["design"] == (
         "a white cat with blue eyes"
     )
-    assert "a white cat with blue eyes" in translated["scenario_json"]["pages"][0][
+    # 保存済み設計は character_designs に保持され、描写には重複注入しない
+    assert "a white cat with blue eyes" not in translated["scenario_json"]["pages"][0][
         "panels"
     ][0]["image_description_en"]
 
