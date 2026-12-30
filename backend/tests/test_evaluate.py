@@ -98,3 +98,27 @@ def test_negative_prompt_covers_text_and_split_face_artifacts():
     from backend.app.image_generate import NEGATIVE_PROMPT
     for word in ("gibberish text", "kanji", "logo", "split face", "diptych"):
         assert word in NEGATIVE_PROMPT
+
+
+def test_close_up_composition_is_bust_portrait_with_negative():
+    from backend.app.image_generate import (
+        CAMERA_COMPOSITIONS, build_panel_prompt, composition_negative)
+    assert "head and shoulders" in CAMERA_COMPOSITIONS["close_up_eyes"]
+    panel = {"composition": "close_up_eyes", "characters": ["美咲"],
+             "image_description_en": "A woman smiles at a cafe table."}
+    prompt = build_panel_prompt(panel)
+    assert "head and shoulders" in prompt
+    assert "extreme close-up" in composition_negative(panel)
+    assert "single eye" in composition_negative(panel)
+    assert composition_negative({"composition": "medium_shot"}) == ""
+
+
+def test_split_screen_audit_caps_score_and_regenerates():
+    from backend.app.evaluate import merge_geometry_audits
+    result = {"scores": {"顔の一貫性": 90}, "failed_panels": []}
+    audits = [{"panel_no": 4, "code": "split_screen",
+               "message": "コマが縦の仕切り線で分割画面化している疑いがあります（再生成推奨）"}]
+    merged = merge_geometry_audits(result, audits)
+    assert merged["failed_panels"] == [4]
+    assert merged["scores"]["顔の一貫性"] == 59
+    assert any(a["action"] == "regenerate_panels" for a in merged["repair_actions"])
