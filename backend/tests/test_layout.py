@@ -513,3 +513,28 @@ def test_fit_image_fills_frame_without_letterbox():
     assert scale_x > 1.0
     assert offset_x > 0.0
     assert offset_y == 0.0
+
+
+def test_weighted_frames_large_panel_grows():
+    from backend.app.layout import TEMPLATES, weighted_frames
+    frames = TEMPLATES["dynamic-5"]
+    panels = [{"size": "normal"}] * 4 + [{"size": "large", "effect": "bleed"}]
+    weighted = weighted_frames(frames, panels)
+    assert len(weighted) == 5
+    # 最後の大コマ（単独段）は元の高さ以上になる
+    assert weighted[-1].height >= frames[-1].height
+    # ページ内に収まり、段同士が重ならない
+    for frame in weighted:
+        assert 0 <= frame.x and frame.x + frame.width <= 1200
+        assert 0 <= frame.y and frame.y + frame.height <= 1600
+
+
+def test_weighted_frames_same_row_widths():
+    from backend.app.layout import TEMPLATES, weighted_frames
+    frames = TEMPLATES["dynamic-6"]
+    panels = [{"size": "large"}, {"size": "small"}] + [{"size": "normal"}] * 4
+    weighted = weighted_frames(frames, panels)
+    # 同じ段で large の方が small より広い
+    assert weighted[0].width > weighted[1].width
+    # 右から左の読み順を保つ（先のコマが右）
+    assert weighted[0].x > weighted[1].x
