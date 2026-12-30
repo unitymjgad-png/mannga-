@@ -155,9 +155,9 @@ def build_generation_prompt(prompt: str, story_text: str = "", page_count: int =
 例:
 {"title":"落ちてきた手紙","pages":[{"panels":[
 {"size":"normal","effect":"none","composition":"wide_shot","scene":"駅前","characters":["主人公"],"action":"風で手紙が飛ぶ","expression":"驚く","draft_dialogue":[{"speaker":"主人公","text":"仮セリフ","bubble":"normal"}],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
-{"size":"normal","effect":"none","composition":"close_up_eyes","scene":"駅前","characters":["主人公"],"action":"手紙に気づく","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
+{"size":"normal","effect":"none","composition":"close_up_eyes","scene":"駅前","characters":["主人公"],"action":"手紙に気づく","expression":"集中","draft_dialogue":[{"speaker":"主人公","text":"あの手紙…！","bubble":"thought"}],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
 {"size":"normal","effect":"none","composition":"over_shoulder","scene":"横断歩道","characters":["主人公"],"action":"走り出す","expression":"決意","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"タッ","transition":"none"},
-{"size":"normal","effect":"none","composition":"low_angle","scene":"横断歩道","characters":["主人公"],"action":"手を伸ばす","expression":"真剣","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
+{"size":"normal","effect":"none","composition":"low_angle","scene":"横断歩道","characters":["主人公"],"action":"手を伸ばす","expression":"真剣","draft_dialogue":[{"speaker":"主人公","text":"届け！","bubble":"shout"}],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
 {"size":"large","effect":"breakout","composition":"action_blur","scene":"横断歩道","characters":["主人公"],"action":"風を切って手紙をつかむ","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"バッ","transition":"none"}
 ]}]}
 """
@@ -267,10 +267,13 @@ def clean_and_parse(raw: str) -> Dict:
     raise ScenarioGenerationError("JSON parse failed: {}".format(last_error))
 
 
-def validate_generated_scenario(data: Dict) -> None:
+def validate_generated_scenario(data: Dict, page_count: int = None) -> None:
     pages = data.get("pages")
     if not isinstance(pages, list) or not 1 <= len(pages) <= 24:
         raise ScenarioGenerationError("ページ数は1〜24で指定してください")
+    if page_count is not None and len(pages) != page_count:
+        raise ScenarioGenerationError(
+            "ページ数が要求（{}）と一致しません（{}）".format(page_count, len(pages)))
 
     required_fields = {
         "size",
@@ -304,6 +307,16 @@ def validate_generated_scenario(data: Dict) -> None:
                 raise ScenarioGenerationError(
                     "{}ページ目のコマ{}のdraft_dialogueは配列にしてください".format(page_no, index + 1)
                 )
+            if len(panel["draft_dialogue"]) > 3:
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}の仮セリフは3つまでにしてください".format(page_no, index + 1))
+            for item in panel["draft_dialogue"]:
+                if (not isinstance(item, dict)
+                        or not str(item.get("text", "")).strip()
+                        or item.get("bubble", "normal") not in
+                        {"normal", "shout", "thought", "whisper", "monologue"}):
+                    raise ScenarioGenerationError(
+                        "{}ページ目のコマ{}の仮セリフ形式が正しくありません".format(page_no, index + 1))
             if panel["dialogue"] != [] or panel["dialogue_manual"] is not False:
                 raise ScenarioGenerationError(
                     "{}ページ目のコマ{}のdialogueは空配列、dialogue_manualはfalseにしてください".format(
@@ -426,6 +439,7 @@ def generate_scenario(
     last_raw = None
     for attempt in range(2):
         if attempt == 1:
+            payload["options"]["temperature"] = 0.4
             payload["prompt"] = (
                 system_prompt
                 + "\n前回の出力を検証したところ、次の問題がありました: {}。"
@@ -446,7 +460,7 @@ def generate_scenario(
             data = response.json()
             last_raw = data.get("response", "")
             parsed = clean_and_parse(last_raw)
-            validate_generated_scenario(parsed)
+            validate_generated_scenario(parsed, page_count=page_count)
             severe = severe_warnings(parsed)
             if severe and attempt == 0:
                 # セリフなし・重複など重い崩れは、指摘付きで1回だけ再生成
