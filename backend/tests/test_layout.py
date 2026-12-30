@@ -491,3 +491,25 @@ def test_evaluation_flags_panel_artifacts_and_uses_scenario_context(
 def test_panels_to_regenerate_prefers_failures_and_falls_back_to_all():
     assert panels_to_regenerate([3, 1, 3, 8], 4) == [1, 3]
     assert panels_to_regenerate([], 3) == [1, 2, 3]
+
+
+def test_fit_image_fills_frame_without_letterbox():
+    from backend.app.layout import _fit_image, _fit_transform
+
+    # 縦長画像を横長コマへ: 枠いっぱいの大きさになる（白帯なし）
+    source = Image.new("RGB", (512, 768), "gray")
+    fitted = _fit_image(source, 630, 310)
+    assert fitted.size == (630, 310)
+    scale_x, offset_x, offset_y = _fit_transform(source, 630, 310)
+    assert scale_x == 1.0
+    assert offset_x == 0.0
+    assert 0.0 < offset_y < 0.5
+
+    # 横長画像を縦長コマへ: 左右が切り抜かれる
+    wide = Image.new("RGB", (768, 512), "gray")
+    fitted = _fit_image(wide, 300, 600)
+    assert fitted.size == (300, 600)
+    scale_x, offset_x, offset_y = _fit_transform(wide, 300, 600)
+    assert scale_x > 1.0
+    assert offset_x > 0.0
+    assert offset_y == 0.0
