@@ -161,7 +161,7 @@ def build_character_block(design):
                  or any(k in t.lower() for k in
                         ("ponytail", "twintails", "braid", "bob", "bangs"))]
     other_tags = [t for t in tags if t not in hair_tags]
-    parts.extend("({}:1.15)".format(t) for t in hair_tags[:2])
+    parts.extend("({}:1.25)".format(t) for t in hair_tags[:2])
     parts.extend(hair_tags[2:] + other_tags)
     return {
         "name": str(design.get("name") or name),
