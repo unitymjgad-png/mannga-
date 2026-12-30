@@ -326,8 +326,12 @@ def draw_dialogue(
     faces = list(face_boxes)
     character_names = list(characters)
     occupied: List[Tuple[int, int, int, int]] = []
+    dialogue_items = list(dialogue)
+    dialogue_count = sum(
+        1 for item in dialogue_items if str(item.get("text", "")).strip()
+    )
 
-    for dialogue_index, item in enumerate(dialogue):
+    for dialogue_index, item in enumerate(dialogue_items):
         text = str(item.get("text", "")).strip()
         if not text:
             continue
@@ -355,6 +359,8 @@ def draw_dialogue(
                 faces,
                 occupied,
                 bubble == "shout",
+                reading_index=len(occupied),
+                reading_count=dialogue_count,
             )
         box = (box_x, box_y, box_x + box_width, box_y + box_height)
         if bubble == "monologue":
@@ -397,19 +403,44 @@ def choose_dialogue_position(
     face_boxes: Iterable[Tuple[int, int, int, int]],
     occupied_boxes: Iterable[Tuple[int, int, int, int]] = (),
     allow_overflow: bool = False,
+    reading_index: int = 0,
+    reading_count: int = 1,
 ) -> Tuple[int, int]:
+    """吹き出し位置を選ぶ。
+
+    顔と既存吹き出しの回避を最優先しつつ、読み順（右上→左下）に沿って
+    最初のセリフは右上寄り、最後のセリフは左下寄りに置く。読者は絵より
+    先に吹き出しを追うため、配置そのものが視線誘導になる。
+    """
     x, y, width, height = frame
     margin = -8 if allow_overflow else 20
+    min_x = x + margin
+    min_y = y + margin
     max_x = x + width - box_width - margin
     max_y = y + height - box_height - margin
+    mid_x = (min_x + max_x) // 2
+    mid_y = (min_y + max_y) // 2
     candidates = [
-        (max_x, y + margin),
-        (x + margin, y + margin),
+        (max_x, min_y),
+        (mid_x, min_y),
+        (min_x, min_y),
+        (max_x, mid_y),
+        (mid_x, mid_y),
+        (min_x, mid_y),
         (max_x, max_y),
-        (x + margin, max_y),
+        (mid_x, max_y),
+        (min_x, max_y),
     ]
     faces = list(face_boxes)
     occupied = list(occupied_boxes)
+
+    # 読み順の理想位置: 1つ目は右上、最後は左下、その間は対角上に並ぶ
+    if reading_count > 1:
+        progress = min(max(reading_index, 0), reading_count - 1) / (reading_count - 1)
+    else:
+        progress = 0.0
+    ideal_x = max_x - progress * (max_x - min_x)
+    ideal_y = min_y + progress * (max_y - min_y)
 
     def overlap_area(
         position: Tuple[int, int],
@@ -421,12 +452,16 @@ def choose_dialogue_position(
             min(box_y + box_height, other[3]) - max(box_y, other[1]),
         )
 
-    def overlap_score(position: Tuple[int, int]) -> int:
-        return sum(overlap_area(position, face) * 2 for face in faces) + sum(
+    def position_score(position: Tuple[int, int]) -> float:
+        overlap = sum(overlap_area(position, face) * 2 for face in faces) + sum(
             overlap_area(position, box) * 3 for box in occupied
         )
+        # 顔回避（面積）より弱く、読み順の崩れを罰する
+        # 縦の順番（段）が崩れると読み順が迷うため、縦ずれを重く罰する
+        order_distance = abs(position[0] - ideal_x) + abs(position[1] - ideal_y) * 2
+        return overlap + order_distance * 10
 
-    return min(candidates, key=overlap_score)
+    return min(candidates, key=position_score)
 
 
 _ANIMEFACE_MODEL = None
