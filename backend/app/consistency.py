@@ -29,22 +29,65 @@ def _tokens(text):
     return [t.strip() for t in re.split(r"[,、/]", str(text or "")) if t.strip()]
 
 
+# 固定ブロックに残す外見キーワード。髪・目・服装が一貫性の核で、
+# それ以外の長い説明文はCLIPの77トークンを圧迫し複数キャラコマを崩壊させる。
+_APPEARANCE_KEYWORDS = (
+    "hair", "eyes", "eye", "glasses", "ribbon", "uniform", "dress", "shirt",
+    "jacket", "coat", "skirt", "pants", "suit", "sweater", "hat", "cap",
+    "ponytail", "twintails", "braid", "bob", "bangs", "beard", "mole",
+    "earring", "necklace", "scarf", "apron", "kimono", "hoodie", "blazer",
+)
+
+
+def compress_design_tags(must_keep, body, max_tags=6, max_words=16):
+    """キャラ設計を短いタグ列に圧縮する。
+
+    must_keep を優先し、design 本文からは外見キーワードを含む短い句だけを
+    重複なく補う。長い設計文をそのまま注入すると、描写側の設計注入と
+    合わせて三重になり、複数キャラコマが群衆化・顔タイル化する。
+    """
+    tags = []
+    seen = set()
+    words = 0
+
+    def add(tag):
+        nonlocal words
+        key = tag.lower()
+        if key in seen or len(tags) >= max_tags:
+            return
+        count = len(tag.split())
+        if words + count > max_words:
+            return
+        seen.add(key)
+        tags.append(tag)
+        words += count
+
+    for tag in _tokens(must_keep):
+        if len(tag.split()) <= 5:
+            add(tag)
+    for clause in _tokens(body):
+        clause = clause.strip(" .")
+        if not clause or len(clause.split()) > 5:
+            continue
+        if any(k in clause.lower() for k in _APPEARANCE_KEYWORDS):
+            add(clause)
+    return tags
+
+
 def build_character_block(design):
     """character_designs の1件から固定プロンプトブロックを作る。
 
     must_keep は先頭に置き、design 本文より優先させる。
+    本文は短いタグ列に圧縮し、長い設計文は注入しない。
     must_avoid はネガティブ用に分離する。
     """
     name = str(design.get("name_en") or design.get("name") or "").strip()
-    must_keep = _tokens(design.get("must_keep"))
     must_avoid = _tokens(design.get("must_avoid"))
     body = str(design.get("design") or design.get("appearance") or "").strip()
     parts = []
     if name:
         parts.append(name)
-    parts.extend(must_keep)
-    if body:
-        parts.append(body)
+    parts.extend(compress_design_tags(design.get("must_keep"), body))
     return {
         "name": str(design.get("name") or name),
         "name_en": name,
