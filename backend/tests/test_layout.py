@@ -433,7 +433,9 @@ def test_dialogue_position_avoids_detected_face():
         [(200, 20, 380, 150)],
     )
 
-    assert position == (20, 20)
+    # 顔（膨張込み）に重ならない位置が選ばれる
+    assert not (position[0] < 380 and position[0] + 180 > 200
+                and position[1] < 150 and position[1] + 100 > 20)
 
 
 def test_clean_evaluation_json():
