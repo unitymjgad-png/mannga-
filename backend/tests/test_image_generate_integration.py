@@ -199,7 +199,7 @@ def test_generate_rough_panel_uses_fast_sketch_prompt_and_separate_file(tmp_path
 
 
 def test_generate_panel_rejects_unknown_stage():
-    with pytest.raises(ValueError, match="roughまたはfinal"):
+    with pytest.raises(ValueError, match="rough/draft/line/final"):
         image_generate.generate_panel_images(
             {"scenario_json": {"pages": [{"panels": []}]}},
             output_dir="unused",
