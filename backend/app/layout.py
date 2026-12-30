@@ -251,7 +251,7 @@ def render_placeholder_page(
         dialogue_tasks.append((panel, frame, []))
 
     for panel, frame, face_boxes in dialogue_tasks:
-        draw_dialogue(
+        occupied = draw_dialogue(
             draw,
             (frame.x, frame.y, frame.width, frame.height),
             panel.get("dialogue") or panel.get("draft_dialogue", []),
@@ -263,6 +263,7 @@ def render_placeholder_page(
             (frame.x, frame.y, frame.width, frame.height),
             panel.get("sfx", ""),
             (panel.get("sfx_x"), panel.get("sfx_y")),
+            avoid_boxes=list(face_boxes) + list(occupied or []),
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -349,7 +350,7 @@ def render_generated_page(
 
         draw = ImageDraw.Draw(image)
         for panel, frame, face_boxes in dialogue_tasks:
-            draw_dialogue(
+            occupied = draw_dialogue(
                 draw,
                 (frame.x, frame.y, frame.width, frame.height),
                 panel.get("dialogue", []),
@@ -361,6 +362,7 @@ def render_generated_page(
                 (frame.x, frame.y, frame.width, frame.height),
                 panel.get("sfx", ""),
                 (panel.get("sfx_x"), panel.get("sfx_y")),
+                avoid_boxes=list(face_boxes) + list(occupied or []),
             )
     finally:
         if session is not None:
