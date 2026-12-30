@@ -236,7 +236,7 @@ def test_ip_adapter_config_requires_both_paths(tmp_path):
         "MANGA_IP_ADAPTER_PATH": str(adapter),
         "MANGA_IP_ADAPTER_ENCODER": str(encoder),
     })
-    assert config["scale"] == 0.6
+    assert config["scale"] == 0.7
     with pytest.raises(ValueError, match="0から1"):
         image_generate.ip_adapter_config({
             "MANGA_IP_ADAPTER_PATH": str(adapter),
