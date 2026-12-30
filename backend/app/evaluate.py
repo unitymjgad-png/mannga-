@@ -142,15 +142,24 @@ def clean_json(raw: str) -> Dict:
 def geometry_audits_for_panels(panel_entries: list) -> list:
     """コマ画像ごとに顔検出＋分割顔監査を行い、警告一覧を返す。
 
-    panel_entries: [(ページ内コマ番号, 画像パス, 登場人物数), ...]
+    panel_entries: [(ページ内コマ番号, 画像パス, 登場人物数[, 構図]), ...]
     顔検出が使えない環境では空を返す（評価全体は止めない）。
     """
     from PIL import Image
 
-    from .lettering import audit_split_faces, audit_split_screen, detect_face_boxes
+    from .lettering import (
+        audit_no_face,
+        audit_split_faces,
+        audit_split_screen,
+        detect_face_boxes,
+        face_detection_available,
+    )
 
+    face_available = face_detection_available()
     audits = []
-    for panel_no, image_path, expected_count in panel_entries:
+    for entry in panel_entries:
+        panel_no, image_path, expected_count = entry[:3]
+        composition = entry[3] if len(entry) > 3 else ""
         path = Path(image_path)
         if not path.is_file():
             continue
@@ -169,11 +178,19 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
         ]
         for warning in audit_split_faces(boxes, expected_count, width):
             audits.append({"panel_no": panel_no, **warning})
+        if face_available:
+            for warning in audit_no_face(boxes, expected_count, composition):
+                audits.append({"panel_no": panel_no, **warning})
     return audits
 
 
 # 幾何監査の警告コードごとに、顔の一貫性へかける上限。
-GEOMETRY_SCORE_CAPS = {"split_face": 59, "too_many_faces": 69, "split_screen": 59}
+GEOMETRY_SCORE_CAPS = {
+    "split_face": 59,
+    "too_many_faces": 69,
+    "split_screen": 59,
+    "no_face": 59,
+}
 
 
 def merge_geometry_audits(result: dict, audits: list) -> dict:
