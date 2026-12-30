@@ -139,6 +139,80 @@ def clean_json(raw: str) -> Dict:
     return json.loads(text)
 
 
+def geometry_audits_for_panels(panel_entries: list) -> list:
+    """コマ画像ごとに顔検出＋分割顔監査を行い、警告一覧を返す。
+
+    panel_entries: [(ページ内コマ番号, 画像パス, 登場人物数), ...]
+    顔検出が使えない環境では空を返す（評価全体は止めない）。
+    """
+    from PIL import Image
+
+    from .lettering import audit_split_faces, detect_face_boxes
+
+    audits = []
+    for panel_no, image_path, expected_count in panel_entries:
+        path = Path(image_path)
+        if not path.is_file():
+            continue
+        try:
+            with Image.open(path) as image:
+                width, height = image.size
+                normalized = detect_face_boxes(image.convert("RGB"))
+        except Exception:
+            continue
+        boxes = [
+            (x0 * width, y0 * height, x1 * width, y1 * height)
+            for x0, y0, x1, y1 in normalized
+        ]
+        for warning in audit_split_faces(boxes, expected_count, width):
+            audits.append({"panel_no": panel_no, **warning})
+    return audits
+
+
+# 幾何監査の警告コードごとに、顔の一貫性へかける上限。
+GEOMETRY_SCORE_CAPS = {"split_face": 59, "too_many_faces": 69}
+
+
+def merge_geometry_audits(result: dict, audits: list) -> dict:
+    """幾何監査の警告をVLM評価へ合流させる。
+
+    分割顔・顔過多のコマは不合格コマへ追加し、再生成振り分け
+    （regenerate_panels）の対象にする。VLMが高得点を付けていても
+    幾何判定が優先する。
+    """
+    if not audits:
+        return result
+    merged = dict(result)
+    scores = dict(merged.get("scores") or {})
+    caps = list(merged.get("score_caps") or [])
+    for audit in audits:
+        cap = GEOMETRY_SCORE_CAPS.get(audit.get("code"))
+        if cap is not None and scores.get("顔の一貫性", 0) > cap:
+            caps.append({"key": "顔の一貫性", "cap": cap,
+                         "reason": audit.get("message", audit.get("code", "")),
+                         "before": scores["顔の一貫性"]})
+            scores["顔の一貫性"] = cap
+    merged["scores"] = scores
+    merged["score_caps"] = caps
+    merged["geometry_audits"] = audits
+    merged["failed_panels"] = sorted(
+        set(merged.get("failed_panels") or [])
+        | {audit["panel_no"] for audit in audits}
+    )
+    merged["failed_keys"] = failed_keys(scores)
+    actions = repair_actions(scores)
+    if not any(action["action"] == "regenerate_panels" for action in actions):
+        actions.insert(0, {"action": "regenerate_panels",
+                           "keys": ["幾何監査"]})
+    merged["repair_actions"] = actions
+    notes = "、".join(
+        "コマ{}: {}".format(audit["panel_no"], audit.get("message", ""))
+        for audit in audits
+    )
+    merged["detail"] = (merged.get("detail", "") + " 幾何監査: " + notes).strip()
+    return merged
+
+
 def panels_to_regenerate(failed_panels: list, panel_count: int) -> list:
     failed = sorted(
         {
