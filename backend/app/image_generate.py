@@ -663,8 +663,48 @@ CANDIDATE_AUDIT_PENALTIES = {
 }
 
 
+HAIR_TONE_TARGETS = {"light": 190, "medium": 130, "dark": 70}
+
+
+def hair_tone_penalty(image, boxes, prompt: str = ""):
+    """髪の明度が固定タグ（light/dark-toned hair）と合うか測る。
+
+    顔ボックス上部（髪が写る帯）の中央値輝度を目標明度と比べる。
+    明暗両方のキャラがいるコマは、顔ごとの輝度を並べて照合する。
+    戻り値: (減点, 顔ごとの髪輝度リスト)
+    """
+    tones = re.findall(r"(light|medium|dark)-toned[^,]*hair", prompt or "")
+    if not tones or not boxes:
+        return 0.0, []
+    gray = image.convert("L")
+    width, height = gray.size
+    means = []
+    for x0, y0, x1, y1 in boxes:
+        w, h = x1 - x0, y1 - y0
+        left = max(0, int(x0 - 0.15 * w))
+        right = min(width, int(x1 + 0.15 * w))
+        top = max(0, int(y0 - 0.45 * h))
+        bottom = min(height, int(y0 + 0.25 * h))
+        if right <= left or bottom <= top:
+            continue
+        crop = gray.crop((left, top, right, bottom))
+        pixels = sorted(crop.getdata())
+        means.append(pixels[len(pixels) // 2])
+    if not means:
+        return 0.0, []
+    targets = sorted(HAIR_TONE_TARGETS[t] for t in tones)
+    observed = sorted(means)
+    # 人数分に合わせて照合（余りは最も近い目標で見る）。
+    pairs = []
+    for i, value in enumerate(observed):
+        target = targets[min(i, len(targets) - 1)] if len(targets) > 1 else targets[0]
+        pairs.append(abs(value - target))
+    penalty = min(30.0, sum(pairs) / len(pairs) / 4.0)
+    return penalty, means
+
+
 def score_candidate_image(image, expected_count: int = 0,
-                          composition: str = "") -> dict:
+                          composition: str = "", prompt: str = "") -> dict:
     """候補画像を幾何監査と顔数一致で採点する（100点満点）。
 
     顔検出が使えない環境では顔数判定をせず、分割画面と階調だけ見る。
@@ -704,6 +744,8 @@ def score_candidate_image(image, expected_count: int = 0,
             if expected_count > 0:
                 # 人数不一致は一貫性の前に崩れ。不足・過多とも重く減点。
                 score -= 25 * abs(face_count - expected_count)
+            tone_penalty, hair_means = hair_tone_penalty(image, boxes, prompt)
+            score -= tone_penalty
     for warning in warnings:
         score -= CANDIDATE_AUDIT_PENALTIES.get(warning.get("code"), 15)
     # 階調が潰れた候補（真っ白・真っ黒寄り）を避ける。
@@ -720,6 +762,7 @@ def score_candidate_image(image, expected_count: int = 0,
         "score": max(0.0, score),
         "face_count": face_count,
         "warnings": [w.get("code", "") for w in warnings],
+        "hair_luminance": locals().get("hair_means", []),
     }
 
 
@@ -1197,7 +1240,7 @@ def generate_panel_images(
                         panel_number, cand_index + 1)
                     finished.save(cand_path)
                     scored = score_candidate_image(
-                        finished, expected_count, composition)
+                        finished, expected_count, composition, prompt=prompt)
                 else:
                     cand_path = None
                     scored = {"score": None, "face_count": None, "warnings": []}
