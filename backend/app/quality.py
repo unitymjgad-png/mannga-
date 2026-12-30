@@ -211,6 +211,50 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
                         page_no),
                 })
 
+        # ぶち抜き・裁ち切りは1ページ1回までの限定演出。多用すると効かなくなる
+        showcase_effects = [
+            p for p in dict_panels if p.get("effect") in _SHOWCASE_EFFECTS
+        ]
+        if len(showcase_effects) >= 2:
+            warnings.append({
+                "page": page_no, "panel": None, "code": "showcase_overuse",
+                "message": "{}ページ目でぶち抜き・裁ち切りが{}回使われています。見せ場は1ページ1回に絞ると効きます".format(
+                    page_no, len(showcase_effects)),
+            })
+
+        # 場面転換コマは引きで場所を見せ直す。寄りのままだと切り替わりが伝わらない
+        for index, panel in enumerate(dict_panels, start=1):
+            if panel.get("transition") in {"scene_change", "time_skip", "flashback"}:
+                if panel.get("composition") in _CLOSE_COMPOSITIONS:
+                    warnings.append({
+                        "page": page_no, "panel": index,
+                        "code": "transition_close_up",
+                        "message": "{}ページ目コマ{}は場面転換なのに寄りの構図です。引き・風景コマで場所と時間を見せ直してください".format(
+                            page_no, index),
+                    })
+                if len(_panel_dialogues(panel)) >= 3:
+                    warnings.append({
+                        "page": page_no, "panel": index,
+                        "code": "transition_dialogue_heavy",
+                        "message": "{}ページ目コマ{}は場面転換なのにセリフが多いです。転換コマは絵で見せてセリフを減らしてください".format(
+                            page_no, index),
+                    })
+
+        # 場面が変わっているのに転換フラグがない（読者が置いていかれる）
+        page_scenes = [str(p.get("scene", "")).strip() for p in dict_panels]
+        for index in range(1, len(page_scenes)):
+            if (page_scenes[index] and page_scenes[index - 1]
+                    and page_scenes[index] != page_scenes[index - 1]
+                    and dict_panels[index].get("transition", "none") == "none"
+                    and len(set(page_scenes)) >= 3):
+                warnings.append({
+                    "page": page_no, "panel": index + 1,
+                    "code": "unmarked_scene_change",
+                    "message": "{}ページ目コマ{}で場面が「{}」に変わっています。transitionで転換を明示してください".format(
+                        page_no, index + 1, page_scenes[index]),
+                })
+                break
+
         # 全コマにセリフが詰まっていると「間」がなく読み疲れる
         if len(dict_panels) >= 5 and all(
             len(_panel_dialogues(p)) >= 2 for p in dict_panels
