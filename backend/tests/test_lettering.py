@@ -105,3 +105,13 @@ def test_bubble_font_floor_and_metrics():
     short = bubble_metrics([{"text": "うん", "bubble": "normal"}], 540, 730)
     assert short["overcrowded"] is False
     assert short["min_font_size"] == 22
+
+
+def test_audit_split_screen_ignores_stairs_background():
+    from PIL import Image, ImageDraw
+    from backend.app.lettering import audit_split_screen
+    stairs = Image.new("RGB", (512, 512), (210, 210, 210))
+    draw = ImageDraw.Draw(stairs)
+    for y in range(60, 512, 64):
+        draw.rectangle([0, y, 512, y + 6], fill="black")
+    assert audit_split_screen(stairs) == []
