@@ -459,8 +459,14 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
             fixed_blocks = []
     # SDXLのCLIPは約77トークンで切れるため、人数・キャラ固定・場面描写を先頭に置き、
     # 定型の品質指示は短く後段へ回す。
+    try:
+        from .scene_tags import expression_prompt
+        expression = expression_prompt(panel)
+    except Exception:
+        expression = ""
     parts = [
         _character_count_phrase(panel),
+        expression,
         *fixed_blocks,
         description,
         "masterpiece, best quality, score_7, safe",
