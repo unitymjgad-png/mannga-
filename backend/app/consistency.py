@@ -24,6 +24,55 @@ BUBBLE_STYLE_BUDGET = {
 
 SHOT_TYPES = ("wide", "medium", "close_up", "extreme_close_up", "splash")
 
+# モノクロ前提の明度変換。髪色タグ（bright pink hair等）はコマごとに
+# 明るい髪／暗い髪へ揺れて一貫性を壊すため、色名を決定的な明度指定へ
+# 置き換える。設定画・固定ブロック・描写の全経路で同じ変換を通すことで
+# 単独コマと複数コマの髪トーンを揃える。
+_TONE_BY_COLOR = {
+    "black": "dark-toned", "jet": "dark-toned", "navy": "dark-toned",
+    "dark brown": "dark-toned", "brown": "medium-dark-toned",
+    "auburn": "medium-dark-toned", "red": "medium-toned",
+    "orange": "medium-toned", "green": "medium-toned",
+    "blue": "medium-toned", "purple": "medium-toned",
+    "violet": "medium-toned", "pink": "light-toned",
+    "blonde": "light-toned", "blond": "light-toned",
+    "silver": "light-toned", "white": "light-toned",
+    "platinum": "light-toned", "gray": "medium-toned",
+    "grey": "medium-toned", "golden": "light-toned",
+}
+_TONE_TARGET = (
+    r"(hair|eyes|eye|sweater|shirt|dress|skirt|jacket|coat|pants|"
+    r"uniform|ribbon|hat|scarf|hoodie|blazer|suit|kimono|apron)"
+)
+
+
+def monochrome_tone_text(text):
+    """色名＋外見名詞を明度指定へ変換する（モノクロ生成用）。"""
+    result = str(text or "")
+
+    def replace(match):
+        modifier = (match.group(1) or "").strip().lower()
+        color = match.group(2).lower()
+        middle = (match.group(3) or "").strip()
+        target = match.group(4)
+        tone = _TONE_BY_COLOR.get(color, "medium-toned")
+        if modifier in ("bright", "light", "pale") and tone == "medium-toned":
+            tone = "light-toned"
+        if modifier in ("dark", "deep") and tone == "medium-toned":
+            tone = "medium-dark-toned"
+        if modifier in ("dark", "deep") and color == "brown":
+            tone = "dark-toned"
+        return " ".join(p for p in (tone, middle, target) if p)
+
+    colors = "|".join(sorted(_TONE_BY_COLOR, key=len, reverse=True))
+    pattern = re.compile(
+        r"\b(?:(bright|light|pale|dark|deep)\s+)?({})\s+"
+        r"((?:long|short|medium|straight|wavy|curly|knit)\s+)?{}".format(
+            colors, _TONE_TARGET),
+        re.IGNORECASE,
+    )
+    return pattern.sub(replace, result)
+
 
 def _tokens(text):
     # 文区切りでも分ける。"leather shoes. Natural hair" のような
