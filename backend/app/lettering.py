@@ -511,21 +511,17 @@ def detect_face_boxes(image: Image.Image) -> list:
     import os
     try:
         from ultralytics import YOLO
-    except ImportError as error:
-        raise RuntimeError(
-            "顔検出にはUltralyticsが必要です。backend/requirements.txtの依存関係をインストールしてください。"
-        ) from error
+    except ImportError:
+        # 顔検出が使えない環境でもレンダリング全体を止めない。
+        # 顔なし配置（読み順のみ）で続行する。
+        return []
 
     model_path = os.getenv(
         "MANGA_FACE_MODEL",
         "/Users/an/workspace/models/yolov8x6_animeface.pt",
     )
     if not Path(model_path).is_file():
-        raise RuntimeError(
-            "アニメ顔検出モデルが見つかりません: {} "
-            "(MANGA_FACE_MODELでパスを指定できます)"
-            .format(model_path)
-        )
+        return []
 
     if _ANIMEFACE_MODEL is None or _ANIMEFACE_MODEL_PATH != model_path:
         _ANIMEFACE_MODEL = YOLO(model_path)
