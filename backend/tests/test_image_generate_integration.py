@@ -223,3 +223,45 @@ def test_generate_panel_rejects_missing_absolute_model_path(tmp_path):
             translator=lambda value: value,
             environ={"MANGA_IMAGE_MODEL": str(tmp_path / "not-found.safetensors")},
         )
+
+
+def test_ip_adapter_config_requires_both_paths(tmp_path):
+    assert image_generate.ip_adapter_config({}) is None
+    assert image_generate.ip_adapter_config(
+        {"MANGA_IP_ADAPTER_PATH": "/x.safetensors"}) is None
+    adapter = tmp_path / "ip.safetensors"; adapter.touch()
+    encoder = tmp_path / "encoder"; encoder.mkdir()
+    config = image_generate.ip_adapter_config({
+        "MANGA_IP_ADAPTER_PATH": str(adapter),
+        "MANGA_IP_ADAPTER_ENCODER": str(encoder),
+    })
+    assert config["scale"] == 0.6
+    with pytest.raises(ValueError, match="0から1"):
+        image_generate.ip_adapter_config({
+            "MANGA_IP_ADAPTER_PATH": str(adapter),
+            "MANGA_IP_ADAPTER_ENCODER": str(encoder),
+            "MANGA_IP_ADAPTER_SCALE": "2",
+        })
+
+
+def test_reference_image_prefers_design_then_output_dir(tmp_path):
+    design_ref = tmp_path / "design.png"; design_ref.touch()
+    scenario = {"character_designs": [
+        {"name": "美咲", "reference_image": str(design_ref)}]}
+    panel = {"characters": ["美咲", "健太"]}
+    assert image_generate.reference_image_for_panel(
+        panel, scenario, tmp_path, {}) == str(design_ref)
+    (tmp_path / "reference-健太.png").touch()
+    assert image_generate.reference_image_for_panel(
+        {"characters": ["健太"]}, {}, tmp_path, {}) == str(
+            tmp_path / "reference-健太.png")
+    assert image_generate.reference_image_for_panel(
+        {"characters": ["不明"]}, {}, tmp_path, {}) is None
+
+
+def test_build_reference_prompt_includes_fixed_design():
+    prompt = image_generate.build_reference_prompt(
+        {"design": "bob hair, beige knit", "must_keep": "bob hair"})
+    assert "exactly one character" in prompt
+    assert "bob hair, beige knit" in prompt
+    assert "plain white background" in prompt
