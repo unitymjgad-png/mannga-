@@ -1,0 +1,223 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from backend.app import image_generate
+
+
+class FakeGenerator:
+    def __init__(self, device):
+        self.device = device
+        self.seed = None
+
+    def manual_seed(self, seed):
+        self.seed = seed
+        return self
+
+
+class FakeTorch:
+    float16 = "float16"
+    bfloat16 = "bfloat16"
+    float32 = "float32"
+
+    class cuda:
+        @staticmethod
+        def is_available():
+            return False
+
+    class backends:
+        class mps:
+            @staticmethod
+            def is_available():
+                return False
+
+    Generator = FakeGenerator
+
+
+class FakePipeline:
+    def __init__(self):
+        self.calls = []
+        self.adapters = []
+        self.to_device = None
+        self.attention_slicing = False
+
+    @classmethod
+    def from_single_file(cls, path, **kwargs):
+        instance = cls()
+        instance.loaded = ("single_file", path, kwargs)
+        return instance
+
+    @classmethod
+    def from_pretrained(cls, path, **kwargs):
+        instance = cls()
+        instance.loaded = ("repo", path, kwargs)
+        return instance
+
+    def to(self, device):
+        self.to_device = device
+        return self
+
+    def enable_attention_slicing(self):
+        self.attention_slicing = True
+
+    def load_lora_weights(self, path, adapter_name):
+        self.adapters.append((path, adapter_name))
+
+    def set_adapters(self, names, adapter_weights):
+        self.adapters.append((names, adapter_weights))
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(images=[Image.new("RGB", (16, 16), "white")])
+
+
+def test_load_pipeline_uses_single_file_and_applies_lora(tmp_path):
+    checkpoint = tmp_path / "checkpoint.safetensors"
+    checkpoint.touch()
+    lora = tmp_path / "style.safetensors"
+    lora.touch()
+
+    pipeline = image_generate.load_image_pipeline(
+        str(checkpoint), "float32", FakePipeline, str(lora), 0.6
+    )
+
+    assert pipeline.loaded[0] == "single_file"
+    assert pipeline.adapters == [(str(lora), "yumi"), (["yumi"], [0.6])]
+
+
+def test_load_pipeline_uses_diffusers_repository_id():
+    pipeline = image_generate.load_image_pipeline(
+        "stabilityai/stable-diffusion-xl-base-1.0", "float32", FakePipeline
+    )
+
+    assert pipeline.loaded[0] == "repo"
+    assert pipeline.loaded[1] == "stabilityai/stable-diffusion-xl-base-1.0"
+
+
+def test_load_pipeline_rejects_bad_lora_weight_before_model_loading():
+    class MustNotLoad:
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            raise AssertionError("pipeline should not be loaded")
+
+    with pytest.raises(ValueError, match="0から1"):
+        image_generate.load_image_pipeline("repo/model", "float32", MustNotLoad, lora_weight=1.1)
+
+
+def test_load_pipeline_rejects_enabled_lora_without_path_before_model_loading():
+    class MustNotLoad:
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            raise AssertionError("pipeline should not be loaded")
+
+    with pytest.raises(ValueError, match="MANGA_LORA_PATH"):
+        image_generate.load_image_pipeline("repo/model", "float32", MustNotLoad, lora_weight=0.5)
+
+
+def test_generate_selected_panel_uses_seed_prompt_and_writes_png(tmp_path):
+    work = {
+        "scenario_json": {"pages": [{"panels": [
+            {"image_description_en": "unused panel"},
+            {"image_description_en": "rainy street, dramatic lighting"},
+        ]}]}
+    }
+    pipeline_instances = []
+
+    class RecordingPipeline(FakePipeline):
+        @classmethod
+        def from_pretrained(cls, path, **kwargs):
+            instance = cls()
+            instance.loaded = ("repo", path, kwargs)
+            pipeline_instances.append(instance)
+            return instance
+
+    output = image_generate.generate_panel_images(
+        work,
+        output_dir=tmp_path,
+        seed=123,
+        panel_no=2,
+        torch_module=FakeTorch,
+        pipeline_class=RecordingPipeline,
+        translator=lambda value: value,
+        environ={"MANGA_IMAGE_MODEL": "repo/model"},
+    )
+
+    assert len(output["panels"]) == 1
+    assert output["panels"][0]["panel_no"] == 2
+    assert output["panels"][0]["seed"] == 124
+    image_path = Path(output["panels"][0]["image_path"])
+    assert image_path.name == "panel-2.png"
+    with Image.open(image_path) as image:
+        assert image.format == "PNG"
+    pipeline = pipeline_instances[0]
+    assert "rainy street, dramatic lighting" in pipeline.calls[0]["prompt"]
+    assert pipeline.calls[0]["generator"].seed == 124
+    assert pipeline.calls[0]["width"] == 512
+    assert pipeline.calls[0]["height"] == 512
+    assert pipeline.to_device == "cpu"
+    assert pipeline.attention_slicing is True
+
+
+def test_generate_rough_panel_uses_fast_sketch_prompt_and_separate_file(tmp_path):
+    work = {
+        "scenario_json": {"pages": [{"panels": [
+            {"image_description_en": "adult friends meet at a station"},
+        ]}]}
+    }
+    pipeline_instances = []
+
+    class RecordingPipeline(FakePipeline):
+        @classmethod
+        def from_pretrained(cls, path, **kwargs):
+            instance = cls()
+            pipeline_instances.append(instance)
+            return instance
+
+    result = image_generate.generate_panel_images(
+        work,
+        output_dir=tmp_path,
+        torch_module=FakeTorch,
+        pipeline_class=RecordingPipeline,
+        translator=lambda value: value,
+        environ={"MANGA_IMAGE_MODEL": "repo/model"},
+        stage="rough",
+    )
+
+    assert result["stage"] == "rough"
+    image_path = Path(result["panels"][0]["image_path"])
+    assert image_path.name == "panel-1-rough.png"
+    with Image.open(image_path) as image:
+        assert image.format == "PNG"
+    call = pipeline_instances[0].calls[0]
+    assert "loose monochrome manga pencil rough" in call["prompt"]
+    assert call["num_inference_steps"] == 8
+    assert call["negative_prompt"] == image_generate.ROUGH_NEGATIVE_PROMPT
+
+
+def test_generate_panel_rejects_unknown_stage():
+    with pytest.raises(ValueError, match="roughまたはfinal"):
+        image_generate.generate_panel_images(
+            {"scenario_json": {"pages": [{"panels": []}]}},
+            output_dir="unused",
+            torch_module=FakeTorch,
+            pipeline_class=FakePipeline,
+            translator=lambda value: value,
+            environ={"MANGA_IMAGE_MODEL": "repo/model"},
+            stage="preview",
+        )
+
+
+def test_generate_panel_rejects_missing_absolute_model_path(tmp_path):
+    work = {"scenario_json": {"pages": [{"panels": [{"image_description_en": "test"}]}]}}
+
+    with pytest.raises(FileNotFoundError, match="画像モデルが見つかりません"):
+        image_generate.generate_panel_images(
+            work,
+            output_dir=tmp_path / "out",
+            torch_module=FakeTorch,
+            pipeline_class=FakePipeline,
+            translator=lambda value: value,
+            environ={"MANGA_IMAGE_MODEL": str(tmp_path / "not-found.safetensors")},
+        )
