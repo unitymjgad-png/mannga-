@@ -67,7 +67,7 @@ def test_build_panel_prompt_injects_fixed_character_block():
         "composition": "medium_shot",
     }
     prompt = build_panel_prompt(panel, bible=bible)
-    assert "long black hair" in prompt
+    assert "long dark-toned hair" in prompt  # モノクロ明度変換
     assert "clean ink lines" in prompt
 
 
