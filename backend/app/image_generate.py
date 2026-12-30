@@ -78,15 +78,17 @@ ROUGH_NEGATIVE_PROMPT = (
 )
 
 CAMERA_COMPOSITIONS = {
-    "wide_shot": "wide establishing shot",
-    "medium_shot": "medium shot",
-    "close_up_eyes": "close-up focused on the eyes",
-    "low_angle": "low-angle camera view",
-    "high_angle": "high-angle camera view",
-    "action_blur": "dynamic action framing with restrained motion blur",
-    "over_shoulder": "over-the-shoulder framing",
-    "dutch_angle": "slightly tilted camera angle",
-    "detail": "close detail shot",
+    # 極端な構図指定は人物不在・巨大な目・群衆化を招くため、
+    # 人物がはっきり写る中景寄りに弱める（実機目視で確認）。
+    "wide_shot": "medium wide shot, characters clearly visible in the foreground",
+    "medium_shot": "medium shot, upper body",
+    "close_up_eyes": "face close-up portrait, both eyes visible, full face in frame",
+    "low_angle": "slight low angle, medium shot, upper body",
+    "high_angle": "slight high angle, medium shot, upper body",
+    "action_blur": "medium shot, gentle motion, characters in focus",
+    "over_shoulder": "medium shot of both characters facing each other",
+    "dutch_angle": "medium shot, slightly tilted camera angle",
+    "detail": "medium close-up, hands and faces visible",
 }
 
 COMPOSITION_NEGATIVE_SPACE = {
@@ -493,6 +495,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         expression = ""
     parts = [
         _character_count_phrase(panel),
+        CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
         expression,
         *fixed_blocks,
         description,
