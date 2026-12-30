@@ -37,7 +37,12 @@ from .layout import (
     render_generated_page,
     render_placeholder_page,
 )
-from .evaluate import evaluate_page, panels_to_regenerate
+from .evaluate import (
+    evaluate_page,
+    geometry_audits_for_panels,
+    merge_geometry_audits,
+    panels_to_regenerate,
+)
 from .backup import create_backup_zip
 from .dataset import export_adaption_csv
 from .quality import check_scenario_quality, quality_score
@@ -695,8 +700,27 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                 database.update_job(job["id"], "failed", 100, error)
                 return
 
-            scores = result["scores"]
             scenario_panels = scenario_page["panels"]
+            panel_offset = sum(
+                len(item.get("panels", []))
+                for item in work["scenario_json"]["pages"][:request.page_no - 1]
+            )
+            panel_images = {
+                panel["panel_no"] - panel_offset: panel["image_path"]
+                for panel in database.list_panels(work_id)
+                if panel_offset < panel["panel_no"] <= panel_offset + len(scenario_panels)
+            }
+            audits = geometry_audits_for_panels([
+                (
+                    index + 1,
+                    panel_images[index + 1],
+                    len(panel.get("characters") or []),
+                )
+                for index, panel in enumerate(scenario_panels)
+                if index + 1 in panel_images
+            ])
+            result = merge_geometry_audits(result, audits)
+            scores = result["scores"]
             failed_panels = [
                 panel_no
                 for panel_no in result["failed_panels"]
