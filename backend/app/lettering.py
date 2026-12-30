@@ -358,6 +358,8 @@ def draw_dialogue(
     dialogue: Iterable[dict],
     face_boxes: Iterable[Tuple[int, int, int, int]] = (),
     characters: Iterable[str] = (),
+    panel_background=None,
+    prev_bubble_center=None,
 ) -> None:
     x, y, width, height = frame
     faces = list(face_boxes)
@@ -401,6 +403,8 @@ def draw_dialogue(
                 speaker_face=_face_target(
                     item.get("speaker", ""), character_names, faces, dialogue_index
                 ) if bubble == "normal" else None,
+                panel_background=panel_background,
+                prev_bubble_center=prev_bubble_center,
             )
         box = (box_x, box_y, box_x + box_width, box_y + box_height)
         if bubble == "monologue":
@@ -434,6 +438,7 @@ def draw_dialogue(
             )
             text_x -= cell + 4
         occupied.append(box)
+        prev_bubble_center = ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
     return occupied
 
 
@@ -447,6 +452,8 @@ def choose_dialogue_position(
     reading_index: int = 0,
     reading_count: int = 1,
     speaker_face: Optional[Tuple[int, int, int, int]] = None,
+    panel_background=None,
+    prev_bubble_center=None,
 ) -> Tuple[int, int]:
     """吹き出し位置を選ぶ。
 
@@ -531,6 +538,31 @@ def choose_dialogue_position(
                 return True
         return False
 
+    # 輝度: 描き込みの濃い場所に白い吹き出しを置くと絵を潰す。
+    # コマ画像を縮小したグレースケールで候補位置の平均輝度を測る。
+    _lum = None
+    if panel_background is not None:
+        try:
+            _lum = panel_background.convert("L").resize((64, 64))
+        except Exception:
+            _lum = None
+
+    def _darkness(position: Tuple[int, int]) -> int:
+        if _lum is None or width <= 0 or height <= 0:
+            return 0
+        cx = min(63, max(0, int((position[0] + box_width / 2 - x) / width * 64)))
+        cy = min(63, max(0, int((position[1] + box_height / 2 - y) / height * 64)))
+        total = 0
+        count = 0
+        for dy in (-6, 0, 6):
+            for dx in (-6, 0, 6):
+                px, py = cx + dx, cy + dy
+                if 0 <= px < 64 and 0 <= py < 64:
+                    total += _lum.getpixel((px, py))
+                    count += 1
+        mean = total / max(1, count)
+        return int(max(0.0, 140.0 - mean))
+
     def position_score(position: Tuple[int, int]):
         # 辞書式スコア: 顔被りは他の何より優先して避ける。
         # 単一数値だと読み順・話者近接の罰が顔被りを上回ってしまう。
@@ -574,6 +606,16 @@ def choose_dialogue_position(
             tail_limit = 0.4 * (width ** 2 + height ** 2) ** 0.5
             tail_excess = int(max(0.0, tail_length - tail_limit))
         order_distance = abs(position[0] - ideal_x) + abs(position[1] - ideal_y) * 2
+        # ページ単位の読み順: 前の吹き出しより右上へ戻る配置は
+        # 視線が逆行する。同じ段なら左へ、下の段なら自由。
+        backtrack = 0
+        if prev_bubble_center is not None:
+            center = (position[0] + box_width // 2, position[1] + box_height // 2)
+            if center[1] < prev_bubble_center[1] - height * 0.25:
+                backtrack = int(prev_bubble_center[1] - center[1])
+            elif abs(center[1] - prev_bubble_center[1]) <= height * 0.25 \
+                    and center[0] > prev_bubble_center[0] + width * 0.1:
+                backtrack = int(center[0] - prev_bubble_center[0])
         return (
             1 if face_total > 0 else 0,
             round(face_max_rate, 4),
@@ -584,7 +626,8 @@ def choose_dialogue_position(
             tail_excess,
             gap_total,
             opposite,
-            order_distance * 10 + speaker_distance * 4,
+            backtrack,
+            order_distance * 10 + speaker_distance * 4 + _darkness(position) * 80,
         )
 
     return min(candidates, key=position_score)
@@ -640,6 +683,64 @@ def audit_no_face(face_boxes, expected_count: int = 0, composition: str = "") ->
             expected_count
         ),
     }]
+
+
+def audit_extreme_closeup(face_boxes, frame_width: int = 0,
+                          frame_height: int = 0, composition: str = "") -> list:
+    """顔が画面の大半を占める巨大クローズアップの検出。
+
+    wide_shot指定でも目の巨大クローズアップが再発した（実機目視）。
+    構図指定に関わらず、顔ボックスが枠面積の40%超、または
+    枠幅の75%超なら崩れとして再生成振り分けの対象にする。
+    小物寄り(detail/object_closeup)は対象外。
+    """
+    if (composition or "") in {"detail", "object_closeup"}:
+        return []
+    if not frame_width or not frame_height:
+        return []
+    for box in face_boxes or []:
+        w = box[2] - box[0]
+        h = box[3] - box[1]
+        if w <= 0 or h <= 0:
+            continue
+        if (w * h) / (frame_width * frame_height) > 0.40 or w / frame_width > 0.75:
+            return [{
+                "code": "extreme_closeup",
+                "message": "顔が画面の大半を占める巨大クローズアップ（再生成推奨）",
+            }]
+    return []
+
+
+def audit_ghost_double(face_boxes, expected_count: int = 0,
+                       frame_width: int = 0) -> list:
+    """残像二重（同じ人物がずれて二重に描かれる）の幾何判定。
+
+    2つの顔ボックスが大きく重なり（IoU 0.25以上）ながら中心が
+    ずれている場合は、別人同士の正常な配置ではなく残像の疑い。
+    正常な2人コマでは顔同士はほぼ重ならない。
+    """
+    boxes = [tuple(b) for b in (face_boxes or [])]
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
+            a, b = boxes[i], boxes[j]
+            inter_w = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+            inter_h = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+            inter = inter_w * inter_h
+            if inter <= 0:
+                continue
+            area_a = max(1, (a[2] - a[0]) * (a[3] - a[1]))
+            area_b = max(1, (b[2] - b[0]) * (b[3] - b[1]))
+            iou = inter / (area_a + area_b - inter)
+            center_dx = abs((a[0] + a[2]) / 2 - (b[0] + b[2]) / 2)
+            center_dy = abs((a[1] + a[3]) / 2 - (b[1] + b[3]) / 2)
+            offset = max(center_dx, center_dy)
+            min_offset = max(10, 0.06 * frame_width) if frame_width else 10
+            if iou >= 0.25 and offset >= min_offset:
+                return [{
+                    "code": "ghost_double",
+                    "message": "同じ人物がずれて二重に描かれている疑いがあります（再生成推奨）",
+                }]
+    return []
 
 
 def face_detection_available() -> bool:
