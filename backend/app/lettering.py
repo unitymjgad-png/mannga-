@@ -950,6 +950,20 @@ def audit_split_screen(image) -> list:
                 "code": "split_screen",
                 "message": "コマが縦の仕切り線で分割画面化している疑いがあります（再生成推奨）",
             }]
+    # 階段・ブラインドのような平行線の背景は仕切りではない。
+    # 中央帯に暗い行が何本もある場合は背景パターンとして判定しない。
+    dark_rows = [
+        y for y in range(int(sh * 0.2), int(sh * 0.8))
+        if sum(1 for x in range(sw) if pixels[x, y] < 80) / sw >= 0.85
+    ]
+    parallel_lines = 0
+    previous = -10
+    for y in dark_rows:
+        if y - previous > 3:
+            parallel_lines += 1
+        previous = y
+    if parallel_lines >= 3:
+        return []
     for y in range(int(sh * 0.35), int(sh * 0.65)):
         dark_ratio = sum(1 for x in range(sw) if pixels[x, y] < 80) / sw
         if dark_ratio < 0.85:
