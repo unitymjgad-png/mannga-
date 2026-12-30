@@ -161,6 +161,7 @@ class SettingsConfig(BaseModel):
     llm_model: str = "qwen3:14b"
     vlm_model: str = "qwen2.5vl:7b"
     image_model: str = "/Users/an/workspace/ComfyUI/models/checkpoints/illustriousXL_v01.safetensors"
+    color_mode: Literal["monochrome", "color"] = "monochrome"
     face_model: str = "/Users/an/workspace/models/yolov8x6_animeface.pt"
     face_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
     max_attempts: int = Field(default=3, ge=1, le=10)
