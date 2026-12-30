@@ -141,6 +141,7 @@ def evaluate_page(
                 "stream": False,
                 "format": "json",
                 "keep_alive": 0,
+                "options": {"temperature": 0.1},
             },
             timeout=timeout,
         )
