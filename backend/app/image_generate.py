@@ -160,6 +160,7 @@ def _request_translation_json(
     ollama_url: str,
     model: str,
     timeout: int = 300,
+    temperature: float = 0,
 ) -> dict:
     try:
         response = requests.post(
@@ -170,7 +171,7 @@ def _request_translation_json(
                 "stream": False,
                 "format": "json",
                 "keep_alive": 0,
-                "options": {"temperature": 0},
+                "options": {"temperature": temperature},
             },
             timeout=timeout,
         )
@@ -286,10 +287,17 @@ def translate_work_for_images(
     model = model or os.getenv("OLLAMA_MODEL", "qwen3:14b")
     # LLM英訳はコマ数を落とすことがある。件数が合うまで最大3回まで再試行する。
     translated = {}
-    for _attempt in range(3):
-        translated = _request_translation_json(prompt, ollama_url, model)
+    for attempt in range(3):
+        # 温度0の決定的な失敗を避けるため、再試行では温度を上げる
+        translated = _request_translation_json(
+            prompt, ollama_url, model, temperature=0.3 * attempt)
         panels_check = translated.get("panels")
-        if isinstance(panels_check, list) and len(panels_check) == len(all_panels):
+        if (isinstance(panels_check, list)
+                and len(panels_check) == len(all_panels)
+                and all(isinstance(item, dict)
+                        and isinstance(item.get("description"), str)
+                        and re.search(r"[A-Za-z]", item["description"])
+                        for item in panels_check)):
             break
 
     returned_cast = translated.get("cast", [])
