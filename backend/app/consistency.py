@@ -94,6 +94,13 @@ def build_character_block(design):
     must_avoid = _tokens(design.get("must_avoid"))
     body = str(design.get("design") or design.get("appearance") or "").strip()
     parts = []
+    # Illustrious系は人数・性別タグが効く。設計文の服装キーワードから推定し、
+    # 曖昧な場合は付けない（誤った性別固定を避ける）。
+    lowered = (body + " " + str(design.get("must_keep") or "")).lower()
+    if any(k in lowered for k in ("skirt", "dress", "pumps", "ribbon", "blouse")):
+        parts.append("1girl")
+    elif any(k in lowered for k in ("pants", "suit", "blazer", "trousers")):
+        parts.append("1boy")
     if name:
         parts.append(name)
     parts.extend(compress_design_tags(design.get("must_keep"), body))
