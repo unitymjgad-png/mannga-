@@ -861,7 +861,9 @@ def generate_panel_images(
             prev_image = previous_stage_image(output_dir, panel_number, stage)
             reference_path = None
             reference_kwargs = {}
-            if ip_config is not None:
+            # 複数キャラのコマに単一参照を渡すと顔タイル化・混線が起きるため、
+            # IP-Adapter参照は単独キャラのコマだけに使う（実機で確認）。
+            if ip_config is not None and len(panel.get("characters") or []) <= 1:
                 reference_path = reference_image_for_panel(
                     panel, scenario, output_dir, environ)
                 if reference_path:
