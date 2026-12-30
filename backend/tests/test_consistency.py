@@ -110,3 +110,18 @@ def test_character_block_compresses_long_design_to_short_tags():
     tags = compress_design_tags(design["must_keep"], design["design"])
     assert tags[0] == "long straight black hair"
     assert len(tags) <= 6
+
+
+def test_character_block_shortens_long_must_keep_clauses():
+    design = {
+        "name": "春樹",
+        "name_en": "Haruki",
+        "design": "Dark brown medium hair with a silver braid on the left, "
+                  "grey knit sweater over a checkered shirt, khaki pants",
+        "must_keep": "Dark brown medium hair with a silver braid on the left, "
+                     "grey knit sweater over a checkered shirt, khaki pants",
+    }
+    block = build_character_block(design)
+    assert "Dark brown medium hair" in block["prompt_block"]
+    assert "grey knit sweater" in block["prompt_block"]
+    assert "khaki pants" in block["prompt_block"]
