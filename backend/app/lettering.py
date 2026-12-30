@@ -173,7 +173,17 @@ def _bubble_box_size(
     }.get(bubble, 22)
     tracking = 2 if bubble == "thought" else 0
     padding = 22 if bubble == "shout" else 16
-    max_width = max(100, int(frame_width * (0.62 if bubble == "shout" else 0.48)))
+    # 長文は吹き出し自体を大きくして文字サイズを落とさない。
+    # コマ側もセリフ量で拡大される（layout.dialogue_weight）前提。
+    if len(text) > 60:
+        width_ratio = 0.78
+    elif len(text) > 35:
+        width_ratio = 0.68
+    elif bubble == "shout":
+        width_ratio = 0.62
+    else:
+        width_ratio = 0.48
+    max_width = max(100, int(frame_width * width_ratio))
     available_height = max(70, frame_height - 24)
     for font_size in range(base_font_size, 11, -1):
         font = load_font(
