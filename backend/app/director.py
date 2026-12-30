@@ -36,13 +36,13 @@ def plan_pages(page_count: int) -> List[Dict]:
         is_climax = index == climax_page
         is_last = index == page_count
         if is_climax and page_count > 1:
-            panel_count = 4          # 大ゴマ中心でコマ数を減らす
+            panel_count = 5          # 大ゴマ中心でコマ数を減らす（生成仕様の下限5）
             showcase = True
         elif role == "導入":
             panel_count = 5
             showcase = index == 1    # 1ページ目は掴みの大ゴマ
         elif is_last:
-            panel_count = 4
+            panel_count = 5
             showcase = True          # 決めゴマで締める
         else:
             panel_count = 6
@@ -55,6 +55,10 @@ def plan_pages(page_count: int) -> List[Dict]:
             # 最終ページ以外は、次を読みたくなる引きで終える
             "page_turn_hook": not is_last,
             "climax": is_climax,
+            # 見開き設計: 奇数ページは左、偶数ページは右（右開き）。
+            # 見せ場はめくった直後（偶数→奇数の境目）に置くと効く。
+            "spread_side": "left" if index % 2 == 1 else "right",
+            "after_page_turn": index > 1 and index % 2 == 1,
         })
     return pages
 
@@ -75,6 +79,8 @@ def build_director_prompt(synopsis: str, page_count: int) -> str:
             notes.append("最後のコマは次ページへの引きにする")
         if page["climax"]:
             notes.append("ここがクライマックス")
+        if page.get("after_page_turn"):
+            notes.append("めくった直後のページ。冒頭に見せ場を置ける")
         lines.append("- {}ページ目（{}）: {}コマ。{}".format(
             page["page"], page["role"], page["panel_count"], "、".join(notes)))
     lines.append("出力はJSONのみ。各ページに role, panel_count, summary を含めてください。")
