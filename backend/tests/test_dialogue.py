@@ -154,7 +154,7 @@ def test_rewrite_targets_global_panel_number_on_second_page(monkeypatch):
     assert updated["pages"][1]["panels"][0]["dialogue"][0]["text"] == "二ページ目"
 
 
-def test_rewrite_rejects_long_dialogue_and_still_unloads_model(monkeypatch):
+def test_rewrite_splits_long_dialogue_and_still_unloads_model(monkeypatch):
     requests = []
 
     class Response:
@@ -181,12 +181,15 @@ def test_rewrite_rejects_long_dialogue_and_still_unloads_model(monkeypatch):
     with TemporaryDirectory() as directory:
         image_path = Path(directory) / "panel.png"
         Image.new("RGB", (128, 128), "white").save(image_path)
-        with pytest.raises(DialogueRewriteError, match="20文字"):
-            rewrite_dialogue(
-                _scenario(),
-                [{"panel_no": 1, "image_path": str(image_path)}],
-                "http://localhost:11434",
-                "qwen2.5vl:7b",
-            )
+        updated, rewritten, _ = rewrite_dialogue(
+            _scenario(),
+            [{"panel_no": 1, "image_path": str(image_path)}],
+            "http://localhost:11434",
+            "qwen2.5vl:7b",
+        )
 
+    # 長いセリフは失敗させず2吹き出しに割る
+    texts = [d["text"] for d in updated["pages"][0]["panels"][0]["dialogue"]]
+    assert len(texts) == 2
+    assert "".join(texts) == "これは長すぎるセリフのための検証文字列です"
     assert requests[-1]["keep_alive"] == 0
