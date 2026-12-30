@@ -398,6 +398,11 @@ def regenerate_panel_image(work_id: str, panel_no: int, seed: int = 2026):
     panels = [panel for page in pages for panel in page.get("panels", [])]
     if panel_no < 1 or panel_no > len(panels):
         raise HTTPException(status_code=404, detail="Panel not found")
+    # 再生成で同じseedだと同じ絵が返る。既存コマのseedからずらす。
+    existing = [p for p in database.list_panels(work_id)
+                if p.get("panel_no") == panel_no]
+    if existing and existing[0].get("seed") is not None:
+        seed = int(existing[0]["seed"]) + 1000 - (panel_no - 1)
     job = database.create_job(work_id, "image")
     _queue_panel_image_generation(work, job, seed, panel_no)
     return {"work": work, "job": job}
