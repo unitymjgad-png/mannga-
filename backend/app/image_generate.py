@@ -264,10 +264,11 @@ def translate_work_for_images(
         "scene, characters, action, expression, composition, and the matching cast designs "
         "into one or two clear sentences describing one scene. Treat composition as a "
         "required camera-framing instruction and preserve its intended angle and shot size. "
-        "Use the exact original character names from character_sheet and preserve each supplied "
-        "visual_design, hairstyle, clothing, and eye color consistently in every panel. "
+        "Use the exact original character names from character_sheet. In panel descriptions, "
+        "refer to characters by name only and do not repeat their hairstyle, clothing, or eye "
+        "color; appearance is injected separately as fixed tags. "
         "Mention every listed "
-        "character once, include their consistent appearance and all specified expressions. "
+        "character once and include all specified expressions. "
         "Do not describe a character sheet, lineup, or multiple poses. Translate character "
         "attributes faithfully. For "
         "each cast name, return the exact original name, a clear English role/name, and "
@@ -433,21 +434,14 @@ def translate_work_for_images(
             if not cast_member:
                 continue
             name_en = cast_member["name_en"].strip()
-            design = cast_member["design"].strip()
+            # 設計文は固定ブロック側で短いタグ列として注入する。描写にも
+            # 括弧で設計全文を入れると三重注入になり複数キャラコマが崩壊する。
             pattern = re.compile(
                 r"\b(?:the\s+)?{}\b".format(re.escape(name_en)),
                 flags=re.IGNORECASE,
             )
-            description, replacements = pattern.subn(
-                lambda match: "{} ({})".format(match.group(0), design),
-                description,
-                count=1,
-            )
-            if not replacements:
-                description += " The {} ({}) is also visible.".format(
-                    name_en,
-                    design,
-                )
+            if not pattern.search(description):
+                description += " The {} is also visible.".format(name_en)
         panel["image_description_en"] = description
     return translated_work
 
@@ -463,8 +457,17 @@ def _character_count_phrase(panel: dict) -> str:
     return ""
 
 
+def strip_design_parentheticals(description: str) -> str:
+    """旧英訳が名前の直後に括弧で入れた設計全文を取り除く。
+
+    設計は固定ブロックの短いタグ列で注入するため、描写側の重複は
+    トークンを圧迫し複数キャラコマの群衆化・顔タイル化を招く。
+    """
+    return re.sub(r"\s*\([^()]{25,}\)", "", str(description or "")).strip()
+
+
 def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mode: str = "monochrome") -> str:
-    description = panel.get("image_description_en")
+    description = strip_design_parentheticals(panel.get("image_description_en"))
     if not description:
         raise ValueError("画像生成前にコマ描写を英訳してください")
     if stage not in STAGE_CONFIG:
