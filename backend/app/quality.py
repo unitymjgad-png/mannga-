@@ -19,6 +19,10 @@ MAX_PANELS_PER_PAGE = 8
 # 説明文オノマトペに現れやすい語尾・助詞
 _EXPLANATORY_MARKERS = ("の音", "の声", "する音", "している", "のように")
 
+# 演出チェック用: 寄り（アップ）の構図。続くと場所と緩急が分からなくなる
+_CLOSE_COMPOSITIONS = {"close_up_eyes", "detail"}
+_SHOWCASE_EFFECTS = {"breakout", "bleed"}
+
 
 def is_valid_sfx(sfx: str) -> bool:
     """オノマトペが短い擬音・擬態語の形をしているか。空文字は妥当。"""
@@ -158,6 +162,63 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
                 "page": page_no, "panel": None, "code": "scene_jumps",
                 "message": "{}ページ目の場面が{}種類に切り替わっています。場所の矛盾がないか確認してください".format(
                     page_no, len(set(scenes))),
+            })
+
+        # --- 演出チェック（漫画技法の一般論をルール化したもの） ---
+        dict_panels = [p for p in panels if isinstance(p, dict)]
+        compositions = [str(p.get("composition", "") or "") for p in dict_panels]
+
+        # 隣り合うコマで同じ構図が続くと単調になる（寄りと引きの緩急）
+        for index in range(1, len(compositions)):
+            if compositions[index] and compositions[index] == compositions[index - 1]:
+                warnings.append({
+                    "page": page_no, "panel": index + 1,
+                    "code": "same_composition_adjacent",
+                    "message": "{}ページ目コマ{}と{}の構図が同じ（{}）です。寄りと引きを交互にして緩急をつけてください".format(
+                        page_no, index, index + 1, compositions[index]),
+                })
+
+        # 寄りが3コマ以上続くと場所が分からなくなる
+        close_streak = 0
+        for index, composition in enumerate(compositions, start=1):
+            close_streak = close_streak + 1 if composition in _CLOSE_COMPOSITIONS else 0
+            if close_streak == 3:
+                warnings.append({
+                    "page": page_no, "panel": index, "code": "close_up_streak",
+                    "message": "{}ページ目で寄りの構図が3コマ続いています。引きのコマで場所と状況を見せ直してください".format(
+                        page_no),
+                })
+
+        # 1ページ目の最初は状況提示（引き）が基本。いきなり寄りだと場所が伝わらない
+        if page_no == 1 and compositions and compositions[0] in _CLOSE_COMPOSITIONS:
+            warnings.append({
+                "page": page_no, "panel": 1, "code": "weak_establishing",
+                "message": "1コマ目が寄りの構図です。最初は引きで場所と状況を見せると読みやすくなります",
+            })
+
+        # 見せ場の大ゴマがないページは山場が伝わらない
+        if len(dict_panels) >= 5 and any(
+            "size" in p or "effect" in p for p in dict_panels
+        ):
+            has_showcase = any(
+                p.get("size") == "large" or p.get("effect") in _SHOWCASE_EFFECTS
+                for p in dict_panels
+            )
+            if not has_showcase:
+                warnings.append({
+                    "page": page_no, "panel": None, "code": "no_showcase_panel",
+                    "message": "{}ページ目に見せ場の大ゴマ（size=large等）がありません。1ページに1つ主役のコマを作ってください".format(
+                        page_no),
+                })
+
+        # 全コマにセリフが詰まっていると「間」がなく読み疲れる
+        if len(dict_panels) >= 5 and all(
+            len(_panel_dialogues(p)) >= 2 for p in dict_panels
+        ):
+            warnings.append({
+                "page": page_no, "panel": None, "code": "no_silent_beat",
+                "message": "{}ページ目は全コマにセリフが詰まっています。台詞のないコマ（間）を1つ入れると緩急がつきます".format(
+                    page_no),
             })
 
     return warnings
