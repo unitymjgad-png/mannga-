@@ -147,7 +147,7 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
     """
     from PIL import Image
 
-    from .lettering import audit_split_faces, detect_face_boxes
+    from .lettering import audit_split_faces, audit_split_screen, detect_face_boxes
 
     audits = []
     for panel_no, image_path, expected_count in panel_entries:
@@ -157,7 +157,10 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
         try:
             with Image.open(path) as image:
                 width, height = image.size
-                normalized = detect_face_boxes(image.convert("RGB"))
+                rgb = image.convert("RGB")
+                normalized = detect_face_boxes(rgb)
+                for warning in audit_split_screen(rgb):
+                    audits.append({"panel_no": panel_no, **warning})
         except Exception:
             continue
         boxes = [
@@ -170,7 +173,7 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
 
 
 # 幾何監査の警告コードごとに、顔の一貫性へかける上限。
-GEOMETRY_SCORE_CAPS = {"split_face": 59, "too_many_faces": 69}
+GEOMETRY_SCORE_CAPS = {"split_face": 59, "too_many_faces": 69, "split_screen": 59}
 
 
 def merge_geometry_audits(result: dict, audits: list) -> dict:
