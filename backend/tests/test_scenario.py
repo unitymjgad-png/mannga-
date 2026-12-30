@@ -344,3 +344,12 @@ def test_generated_scenario_requires_climax_effect_tags():
     scenario["pages"][0]["panels"][4]["effect"] = "invalid"
     with pytest.raises(ScenarioGenerationError, match="effect"):
         validate_generated_scenario(scenario)
+
+
+def test_clean_and_parse_recovers_truncated_json():
+    from backend.app.scenario import clean_and_parse
+
+    raw = '{"title": "テスト", "pages": [{"panels": [{"scene": "カフェ", "dialogue": []}'
+    parsed = clean_and_parse(raw)
+    assert parsed["title"] == "テスト"
+    assert parsed["pages"][0]["panels"][0]["scene"] == "カフェ"
