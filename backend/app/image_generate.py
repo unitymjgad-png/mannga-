@@ -12,6 +12,8 @@ NEGATIVE_PROMPT = (
     "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, "
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
     "extra people, extra animals, duplicate characters, bad hands, extra fingers, missing fingers, deformed hands, "
+    "fused fingers, too many fingers, bad anatomy, deformed limbs, extra limbs, missing limbs, "
+    "poorly drawn face, asymmetrical eyes, cross-eyed, cropped head, out of frame, "
     "comic page, panel borders, gutters, multiple panels, split screen, storyboard, "
     "collage, tiled image, repeated subjects, duplicate, character sheet, model sheet, "
     "turnaround, character lineup, multiple poses, same character twice"
@@ -61,6 +63,45 @@ def select_panels(
         if selected_no not in [panel_no for panel_no, _ in selected]:
             selected.append((selected_no, panels[selected_no - 1]))
     return selected
+
+
+# SDXL系が得意な解像度バケット（64の倍数）。コマ枠の縦横比に最も近いものを選ぶ。
+# 正方形固定だと横長・縦長コマで余白が出て、実効解像度と構図が崩れる。
+IMAGE_SIZE_BUCKETS = [
+    (1024, 576), (1024, 640), (960, 704), (896, 768), (832, 832),
+    (768, 896), (704, 960), (640, 1024), (576, 1024),
+]
+
+
+def panel_image_size(frame_width: float, frame_height: float) -> tuple:
+    """コマ枠の縦横比に最も近い生成解像度を返す。"""
+    if not frame_width or not frame_height:
+        return (832, 832)
+    target = frame_width / frame_height
+    return min(IMAGE_SIZE_BUCKETS, key=lambda size: abs(size[0] / size[1] - target))
+
+
+def frame_aspects_for_pages(pages: list) -> dict:
+    """全ページ通しのコマ番号 -> (枠幅, 枠高さ)。テンプレートはコマ数から決める。"""
+    try:
+        from .layout import TEMPLATES, choose_template
+    except Exception:
+        return {}
+    aspects = {}
+    offset = 0
+    for page in pages or []:
+        panels = page.get("panels", []) if isinstance(page, dict) else []
+        if not panels:
+            continue
+        try:
+            frames = TEMPLATES[choose_template(len(panels))]
+        except Exception:
+            offset += len(panels)
+            continue
+        for index, frame in enumerate(frames[:len(panels)], start=1):
+            aspects[offset + index] = (frame.width, frame.height)
+        offset += len(panels)
+    return aspects
 
 
 def _request_translation_json(
@@ -332,7 +373,18 @@ def translate_work_for_images(
     return translated_work
 
 
-def build_panel_prompt(panel: dict, stage: str = "final") -> str:
+def _character_count_phrase(panel: dict) -> str:
+    count = len([c for c in (panel.get("characters") or []) if str(c).strip()])
+    if count == 1:
+        return "exactly one character, solo"
+    if count == 2:
+        return "exactly two characters"
+    if count >= 3:
+        return "exactly {} characters".format(count)
+    return ""
+
+
+def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None) -> str:
     description = panel.get("image_description_en")
     if not description:
         raise ValueError("画像生成前にコマ描写を英訳してください")
@@ -344,12 +396,24 @@ def build_panel_prompt(panel: dict, stage: str = "final") -> str:
         if stage == "rough"
         else "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading"
     )
+    fixed_blocks = []
+    if bible:
+        try:
+            from .consistency import panel_prompt_blocks
+            fixed_blocks = panel_prompt_blocks(panel, bible)["positive_blocks"]
+        except Exception:
+            fixed_blocks = []
     parts = [
         "masterpiece, best quality, score_7, safe",
         style,
+        *fixed_blocks,
+        _character_count_phrase(panel),
         "One single scene from one moment in the story.",
         "Keep each character's hairstyle, hair color, eye color, outfit and accessories "
         "exactly as described; the same character must look identical in every panel.",
+        "anatomically correct hands with five natural fingers, simple readable hand pose, "
+        "correct limb proportions, symmetrical detailed eyes, coherent gaze direction "
+        "toward the other character or the focus of the action",
         "No text, lettering, captions, or speech bubbles in the image.",
         COMPOSITION_NEGATIVE_SPACE.get(
             panel.get("composition"),
@@ -474,15 +538,25 @@ def generate_panel_images(
         if device == "cpu":
             pipeline.enable_attention_slicing()
 
+        try:
+            from .consistency import build_story_bible
+            bible = build_story_bible(scenario)
+        except Exception:
+            bible = None
+        aspects = frame_aspects_for_pages(scenario.get("pages", []))
         for panel_number, panel in panels:
-            prompt = build_panel_prompt(panel, stage)
+            prompt = build_panel_prompt(panel, stage, bible=bible)
+            frame_width, frame_height = aspects.get(panel_number, (0, 0))
+            image_width, image_height = panel_image_size(frame_width, frame_height)
+            if stage == "rough":
+                image_width, image_height = image_width // 2, image_height // 2
             panel_seed = int(seed) + panel_number - 1
             generator = torch_module.Generator(device=device).manual_seed(panel_seed)
             output = pipeline(
                 prompt=prompt,
                 negative_prompt=(ROUGH_NEGATIVE_PROMPT if stage == "rough" else NEGATIVE_PROMPT),
-                height=512,
-                width=512,
+                height=image_height,
+                width=image_width,
                 num_inference_steps=8 if stage == "rough" else 35,
                 guidance_scale=4.5,
                 generator=generator,
@@ -495,6 +569,8 @@ def generate_panel_images(
                 "prompt": prompt,
                 "seed": panel_seed,
                 "image_path": str(image_path),
+                "width": image_width,
+                "height": image_height,
             })
         return {
             "panels": results,
