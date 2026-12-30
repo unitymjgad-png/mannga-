@@ -349,3 +349,36 @@ def test_reference_prompt_finished_clothed():
     assert "fully clothed" in prompt
     assert "clean finished line art" in prompt
     assert "sketch" in REFERENCE_NEGATIVE
+
+
+def test_reference_images_for_panel_collects_all_characters(tmp_path):
+    (tmp_path / "reference-美咲.png").touch()
+    (tmp_path / "reference-健太.png").touch()
+    panel = {"characters": ["美咲", "健太"]}
+    paths = image_generate.reference_images_for_panel(panel, {}, tmp_path)
+    assert paths == [str(tmp_path / "reference-美咲.png"),
+                     str(tmp_path / "reference-健太.png")]
+    assert image_generate.reference_images_for_panel(
+        {"characters": ["美咲", "不明"]}, {}, tmp_path) == [
+            str(tmp_path / "reference-美咲.png")]
+
+
+def test_composite_reference_images_side_by_side():
+    from PIL import Image
+    red = Image.new("RGB", (832, 1216), "red")
+    blue = Image.new("RGB", (832, 1216), "blue")
+    composite = image_generate.composite_reference_images([red, blue])
+    assert composite.size == (1024, 512)
+    assert composite.getpixel((10, 10))[0] > 200
+    assert composite.getpixel((1000, 10))[2] > 200
+    single = image_generate.composite_reference_images([red])
+    assert single.size[0] == single.size[1]
+
+
+def test_multi_reference_scale_is_weaker():
+    assert image_generate.multi_reference_scale({}, 0.7) == 0.35
+    assert image_generate.multi_reference_scale({}, 0.4) == 0.2
+    assert image_generate.multi_reference_scale(
+        {"MANGA_IP_ADAPTER_MULTI_SCALE": "0.5"}, 0.7) == 0.5
+    assert image_generate.multi_reference_scale(
+        {"MANGA_IP_ADAPTER_MULTI_SCALE": "bad"}, 0.7) == 0.35
