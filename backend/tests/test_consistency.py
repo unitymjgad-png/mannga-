@@ -32,7 +32,9 @@ def _scenario():
 
 def test_character_block_puts_must_keep_first_and_splits_negative():
     block = build_character_block(_scenario()["character_designs"][0])
-    assert block["prompt_block"].startswith("1girl, Hero, red ribbon, round glasses")
+    # 髪型タグは重み付きで先頭へ寄せる（コマごとの髪型の揺れ対策）
+    assert block["prompt_block"].startswith(
+        "1girl, Hero, (short black hair:1.15), red ribbon, round glasses")
     assert block["negative_block"] == "long hair, hat"
     assert block["reference_image"] == "refs/hero.png"
 
@@ -140,3 +142,14 @@ def test_character_block_adds_count_gender_tag_from_clothing():
         "must_keep": "Dark brown medium hair, khaki pants",
     })
     assert boy["prompt_block"].startswith("1boy, Haruki")
+
+
+def test_character_block_weights_hair_tag_first():
+    block = build_character_block({
+        "name": "美咲", "name_en": "Misaki",
+        "design": "long straight black hair, white sweater, long skirt",
+        "must_keep": "white sweater, long straight black hair",
+    })
+    prompt = block["prompt_block"]
+    assert "(long straight black hair:1.15)" in prompt
+    assert prompt.index("hair") < prompt.index("white sweater")
