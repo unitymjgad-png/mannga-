@@ -261,3 +261,69 @@ def test_reshape_frames_unchanged_without_long_dialogue():
     frames = layout.TEMPLATES["dynamic-5"]
     panels = [{"dialogue": [{"text": "うん"}]} for _ in range(5)]
     assert layout.reshape_frames(frames, panels) == list(frames)
+
+
+def test_audit_extreme_closeup_detects_giant_face():
+    from backend.app.lettering import audit_extreme_closeup
+    # 枠1000x800で顔700x600 = 面積52% -> 巨大クローズアップ
+    warnings = audit_extreme_closeup([(100, 50, 800, 650)], 1000, 800, "wide_shot")
+    assert warnings and warnings[0]["code"] == "extreme_closeup"
+    # 通常のバストアップ（顔300x350=13%）は警告なし
+    assert audit_extreme_closeup([(300, 100, 600, 450)], 1000, 800, "close_up_eyes") == []
+    # 小物寄りは対象外
+    assert audit_extreme_closeup([(100, 50, 800, 650)], 1000, 800, "detail") == []
+
+
+def test_audit_ghost_double_detects_shifted_duplicate():
+    from backend.app.lettering import audit_ghost_double
+    # 同じ大きさの顔がずれて重なる = 残像二重
+    warnings = audit_ghost_double(
+        [(200, 200, 500, 550), (300, 230, 600, 580)], 1, 1000)
+    assert warnings and warnings[0]["code"] == "ghost_double"
+    # 正常な2人（顔が離れている）は警告なし
+    assert audit_ghost_double(
+        [(100, 200, 350, 500), (600, 200, 850, 500)], 2, 1000) == []
+
+
+def test_composition_negative_applies_to_wide_shot():
+    from backend.app.image_generate import composition_negative
+    negative = composition_negative({"composition": "wide_shot"})
+    assert "giant eye" in negative
+    assert "double exposure" in negative
+    # 小物寄りでは全体ネガティブを入れない
+    assert "giant eye" not in composition_negative({"composition": "object_closeup"})
+
+
+def test_frame_aspects_use_reshaped_frames():
+    panels = [{"dialogue": [{"text": "あ" * 70}]}] + [
+        {"dialogue": [{"text": "うん"}]} for _ in range(4)
+    ]
+    aspects = frame_aspects_for_pages([{"panels": panels}])
+    # 長文コマは全幅1段になるため、生成解像度も横長になる
+    assert aspects[1][0] > aspects[1][1] * 1.5
+
+
+def test_choose_dialogue_position_prefers_bright_area():
+    from PIL import Image
+    # 左半分が真っ黒、右半分が白いコマ画像
+    background = Image.new("L", (1000, 600), 255)
+    for px in range(500):
+        for py in range(600):
+            background.putpixel((px, py), 0)
+    pos = choose_dialogue_position(
+        (0, 0, 1000, 600), 120, 200, [], (), False,
+        reading_index=1, reading_count=2,
+        panel_background=background.convert("RGB"),
+    )
+    assert pos[0] + 60 >= 500
+
+
+def test_choose_dialogue_position_avoids_backtrack():
+    # 前の吹き出しが左下にある場合、右上へ戻る配置を避ける
+    pos = choose_dialogue_position(
+        (0, 0, 1000, 600), 120, 200, [], (), False,
+        reading_index=0, reading_count=1,
+        prev_bubble_center=(150, 500),
+    )
+    center_y = pos[1] + 100
+    assert center_y >= 500 - 600 * 0.25
