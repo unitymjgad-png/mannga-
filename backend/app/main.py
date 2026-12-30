@@ -38,6 +38,7 @@ from .layout import (
     render_placeholder_page,
 )
 from .evaluate import evaluate_page, panels_to_regenerate
+from .backup import create_backup_zip
 from .dataset import export_adaption_csv
 from .quality import check_scenario_quality, quality_score
 from .director import director_plan
@@ -321,6 +322,28 @@ def download_dataset():
         str(output_path),
         media_type="text/csv",
         filename="adaption-dataset.csv",
+    )
+
+
+@app.post("/api/backup/export")
+def export_backup():
+    """作品DBと生成画像を一括バックアップzipにまとめる。"""
+    output_path = DATA_DIR / "manga-backup.zip"
+    try:
+        return create_backup_zip(DATABASE_PATH, OUTPUT_DIR, output_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Database not found")
+
+
+@app.get("/api/backup/download")
+def download_backup():
+    output_path = DATA_DIR / "manga-backup.zip"
+    if not output_path.exists():
+        raise HTTPException(status_code=404, detail="Backup not exported")
+    return FileResponse(
+        str(output_path),
+        media_type="application/zip",
+        filename="manga-backup.zip",
     )
 
 
