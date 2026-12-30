@@ -44,10 +44,13 @@ class Dialogue(BaseModel):
 
 class CharacterDesign(BaseModel):
     name: str
-    name_en: str
+    name_en: str = ""
     design: str
     must_keep: str = ""
     must_avoid: str = ""
+    reference_image: str = ""
+    # 設定画生成用にキャラ案から補完した仮設計。英訳で正式設計に置き換える。
+    provisional: bool = False
 
 
 class Panel(BaseModel):
