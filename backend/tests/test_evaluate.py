@@ -110,7 +110,7 @@ def test_close_up_composition_is_bust_portrait_with_negative():
     assert "head and shoulders" in prompt
     assert "extreme close-up" in composition_negative(panel)
     assert "single eye" in composition_negative(panel)
-    assert composition_negative({"composition": "medium_shot"}) == ""
+    assert "giant eye" in composition_negative({"composition": "medium_shot"})
 
 
 def test_split_screen_audit_caps_score_and_regenerates():
