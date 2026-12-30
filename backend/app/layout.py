@@ -81,9 +81,9 @@ def _frame_box(frame: PanelFrame) -> Tuple[int, int, int, int]:
 
 
 def _is_breakout(panel: Dict) -> bool:
-    return panel.get("effect") == "breakout" or (
-        panel.get("effect") != "bleed" and panel.get("size") == "large"
-    )
+    # 大コマというだけで切り抜き重ねをすると人物が二重に見えるため、
+    # 明示的に breakout 指定されたコマだけに限定する
+    return panel.get("effect") == "breakout"
 
 
 def _draw_page_title(image: Image.Image, scenario: Dict) -> None:
