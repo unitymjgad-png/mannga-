@@ -103,6 +103,24 @@ COMPOSITION_NEGATIVE_SPACE = {
     "detail": "keep the detail unobstructed and leave a clean margin beside it",
 }
 
+def _import_sibling(name):
+    """相対import。CLIとして直接実行された場合は同フォルダから読み込む。
+
+    image_generate.py はサブプロセスとして直接実行されるため、
+    from .consistency のような相対importは失敗する。例外で握り潰すと
+    キャラ固定ブロックが丸ごと消える（実機で確認した根本原因）。
+    """
+    try:
+        import importlib
+        return importlib.import_module("." + name, __package__)
+    except Exception:
+        import importlib.util
+        path = Path(__file__).with_name(name + ".py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
 
 def select_panels(
     panels: list,
@@ -139,7 +157,8 @@ def panel_image_size(frame_width: float, frame_height: float) -> tuple:
 def frame_aspects_for_pages(pages: list) -> dict:
     """全ページ通しのコマ番号 -> (枠幅, 枠高さ)。テンプレートはコマ数から決める。"""
     try:
-        from .layout import TEMPLATES, choose_template
+        _layout = _import_sibling("layout")
+        TEMPLATES, choose_template = _layout.TEMPLATES, _layout.choose_template
     except Exception:
         return {}
     aspects = {}
@@ -482,15 +501,13 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
     fixed_blocks = []
     if bible:
         try:
-            from .consistency import panel_prompt_blocks
-            fixed_blocks = panel_prompt_blocks(panel, bible)["positive_blocks"]
+            fixed_blocks = _import_sibling("consistency").panel_prompt_blocks(panel, bible)["positive_blocks"]
         except Exception:
             fixed_blocks = []
     # SDXLのCLIPは約77トークンで切れるため、人数・キャラ固定・場面描写を先頭に置き、
     # 定型の品質指示は短く後段へ回す。
     try:
-        from .scene_tags import expression_prompt
-        expression = expression_prompt(panel)
+        expression = _import_sibling("scene_tags").expression_prompt(panel)
     except Exception:
         expression = ""
     parts = [
@@ -860,8 +877,7 @@ def generate_panel_images(
             pipeline.to(device)
 
         try:
-            from .consistency import build_story_bible
-            bible = build_story_bible(scenario)
+            bible = _import_sibling("consistency").build_story_bible(scenario)
         except Exception:
             bible = None
         aspects = frame_aspects_for_pages(scenario.get("pages", []))
@@ -871,9 +887,8 @@ def generate_panel_images(
             negative_extra = ""
             if bible:
                 try:
-                    from .consistency import panel_prompt_blocks
                     negative_extra = ", ".join(
-                        panel_prompt_blocks(panel, bible)["negative_blocks"])
+                        _import_sibling("consistency").panel_prompt_blocks(panel, bible)["negative_blocks"])
                 except Exception:
                     negative_extra = ""
             frame_width, frame_height = aspects.get(panel_number, (0, 0))
