@@ -154,8 +154,10 @@ def test_generate_selected_panel_uses_seed_prompt_and_writes_png(tmp_path):
     pipeline = pipeline_instances[0]
     assert "rainy street, dramatic lighting" in pipeline.calls[0]["prompt"]
     assert pipeline.calls[0]["generator"].seed == 124
-    assert pipeline.calls[0]["width"] == 512
-    assert pipeline.calls[0]["height"] == 512
+    # コマ枠の縦横比に合わせた解像度バケットで生成する（正方形固定ではない）
+    assert pipeline.calls[0]["width"] % 64 == 0
+    assert pipeline.calls[0]["height"] % 64 == 0
+    assert pipeline.calls[0]["height"] > pipeline.calls[0]["width"]
     assert pipeline.to_device == "cpu"
     assert pipeline.attention_slicing is True
 
