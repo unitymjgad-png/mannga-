@@ -156,6 +156,30 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
                         "message": "登場人物「{}」が人物一覧にいません。表記ゆれの可能性があります".format(name),
                     })
 
+        # 話者がそのコマの登場人物にいない（絵にいないのに喋る）
+        for panel_no, panel in enumerate(panels, start=1):
+            if not isinstance(panel, dict):
+                continue
+            cast = {str(c).strip() for c in (panel.get("characters") or [])}
+            for item in _panel_dialogues(panel):
+                speaker = str(item.get("speaker", "")).strip()
+                if cast and speaker and speaker not in cast:
+                    warnings.append({
+                        "page": page_no, "panel": panel_no,
+                        "code": "speaker_not_in_panel",
+                        "message": "{}ページ目コマ{}の話者「{}」が登場人物にいません".format(
+                            page_no, panel_no, speaker),
+                    })
+        # オノマトペが全コマにあると騒がしい
+        dict_panels_all = [p for p in panels if isinstance(p, dict)]
+        if len(dict_panels_all) >= 5 and all(
+            str(p.get("sfx", "") or "").strip() for p in dict_panels_all
+        ):
+            warnings.append({
+                "page": page_no, "panel": None, "code": "sfx_density",
+                "message": "{}ページ目は全コマにオノマトペがあります。音のないコマも混ぜてください".format(page_no),
+            })
+
         # 同一ページ内で場面が頻繁に切り替わる（公園と庭の混在など）
         if len(set(scenes)) >= 4 and len(scenes) >= 5:
             warnings.append({
@@ -269,12 +293,15 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
 
 
 def quality_score(scenario: Dict) -> int:
-    """警告数から0〜100の簡易スコア。警告1件で-10点。"""
-    return max(0, 100 - 10 * len(check_scenario_quality(scenario)))
+    """警告から0〜100の簡易スコア。重い崩れは-25点、通常警告は-5点。"""
+    score = 100
+    for warning in check_scenario_quality(scenario):
+        score -= 25 if warning["code"] in SEVERE_CODES else 5
+    return max(0, score)
 
 
 # 生成直後に再試行させるほど重い崩れ
-SEVERE_CODES = {"no_dialogue", "duplicate_dialogue", "explanatory_sfx"}
+SEVERE_CODES = {"no_dialogue", "duplicate_dialogue", "explanatory_sfx", "empty_field", "unknown_speaker"}
 
 
 def severe_warnings(scenario: Dict) -> List[Dict]:
