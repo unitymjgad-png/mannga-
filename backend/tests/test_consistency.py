@@ -153,3 +153,14 @@ def test_character_block_weights_hair_tag_first():
     prompt = block["prompt_block"]
     assert "(long straight black hair:1.15)" in prompt
     assert prompt.index("hair") < prompt.index("white sweater")
+
+
+def test_character_block_does_not_span_sentences():
+    block = build_character_block({
+        "name": "春樹", "name_en": "Haruki",
+        "design": "Dark brown medium hair, khaki pants and leather shoes. "
+                  "Natural hair texture, grey knit sweater",
+        "must_keep": "Dark brown medium hair, grey knit sweater",
+    })
+    assert "shoes. Natural" not in block["prompt_block"]
+    assert "(Dark brown medium hair:1.15)" in block["prompt_block"]
