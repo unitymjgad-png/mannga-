@@ -103,7 +103,15 @@ def build_character_block(design):
         parts.append("1boy")
     if name:
         parts.append(name)
-    parts.extend(compress_design_tags(design.get("must_keep"), body))
+    tags = compress_design_tags(design.get("must_keep"), body)
+    # 髪型はコマごとに最も揺れる要素。髪タグを先頭へ寄せて重みを付け、
+    # CLIPの前方トークンと強調記法の両方で固定する。
+    hair_tags = [t for t in tags if "hair" in t.lower()
+                 or any(k in t.lower() for k in
+                        ("ponytail", "twintails", "braid", "bob", "bangs"))]
+    other_tags = [t for t in tags if t not in hair_tags]
+    parts.extend("({}:1.15)".format(t) for t in hair_tags[:2])
+    parts.extend(hair_tags[2:] + other_tags)
     return {
         "name": str(design.get("name") or name),
         "name_en": name,
