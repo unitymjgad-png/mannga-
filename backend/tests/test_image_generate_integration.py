@@ -195,7 +195,8 @@ def test_generate_rough_panel_uses_fast_sketch_prompt_and_separate_file(tmp_path
     call = pipeline_instances[0].calls[0]
     assert "loose monochrome manga pencil rough" in call["prompt"]
     assert call["num_inference_steps"] == 14
-    assert call["negative_prompt"] == image_generate.ROUGH_NEGATIVE_PROMPT
+    assert call["negative_prompt"].startswith(image_generate.ROUGH_NEGATIVE_PROMPT)
+    assert "full color" in call["negative_prompt"]
 
 
 def test_generate_panel_rejects_unknown_stage():
@@ -265,3 +266,23 @@ def test_build_reference_prompt_includes_fixed_design():
     assert "exactly one character" in prompt
     assert "bob hair, beige knit" in prompt
     assert "plain white background" in prompt
+
+
+def test_color_mode_defaults_to_monochrome():
+    assert image_generate.color_mode({}) == "monochrome"
+    assert image_generate.color_mode({"MANGA_COLOR_MODE": "color"}) == "color"
+    with pytest.raises(ValueError, match="monochromeかcolor"):
+        image_generate.color_mode({"MANGA_COLOR_MODE": "sepia"})
+
+
+def test_monochrome_prompt_and_finish():
+    panel = {"image_description_en": "adult woman at a cafe", "characters": ["美咲"]}
+    prompt = image_generate.build_panel_prompt(panel)
+    assert "monochrome, grayscale" in prompt
+    assert "no color" in prompt
+    color_prompt = image_generate.build_panel_prompt(panel, mode="color")
+    assert "monochrome" not in color_prompt
+    finished = image_generate.apply_monochrome_finish(
+        Image.new("RGB", (8, 8), (200, 30, 30)))
+    pixel = finished.getpixel((0, 0))
+    assert pixel[0] == pixel[1] == pixel[2]
