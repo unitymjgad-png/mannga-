@@ -31,10 +31,11 @@
       <ol id="stepper">
         <li data-step="scenario" class="current">1. シナリオ</li>
         <li data-step="characters">2. キャラ選択</li>
-        <li data-step="generate">3. 漫画生成</li>
-        <li data-step="accuracy">4. 精度確認</li>
-        <li data-step="confirm">5. 漫画確認</li>
-        <li data-step="edit">6. 漫画編集</li>
+        <li data-step="storyboard">3. 絵コンテ・ラフ</li>
+        <li data-step="generate">4. 漫画生成</li>
+        <li data-step="accuracy">5. 精度確認</li>
+        <li data-step="confirm">6. 漫画確認</li>
+        <li data-step="edit">7. 漫画編集</li>
       </ol>
     </nav>
 
@@ -46,6 +47,43 @@
         <p>あらすじと方向性だけ決めます。キャラクターは次で選びます。</p>
       </div>
       <form id="create-form" class="create-form wizard-card">
+        <fieldset class="choice-group">
+          <legend>シチュエーション</legend>
+          <p class="field-help">物語のきっかけを選びます。あとからあらすじに合わせて調整できます。</p>
+          <div class="choice-grid" id="situation-options">
+            <button class="choice-card selected" type="button" data-situation="NTR・関係の揺らぎ" aria-pressed="true"><strong>NTR</strong><span>関係の揺らぎ、発覚、選択</span></button>
+            <button class="choice-card" type="button" data-situation="幼馴染・再会" aria-pressed="false"><strong>幼馴染</strong><span>共有した記憶から関係が変わる</span></button>
+            <button class="choice-card" type="button" data-situation="女教師・立場の違い" aria-pressed="false"><strong>女教師</strong><span>成人同士、立場と境界の葛藤</span></button>
+            <button class="choice-card" type="button" data-situation="秘密の関係" aria-pressed="false"><strong>秘密の関係</strong><span>隠す理由と明かすタイミング</span></button>
+            <button class="choice-card" type="button" data-situation="ボーイッシュな相手役" aria-pressed="false"><strong>ボーイッシュ</strong><span>相手役のキャラクター属性</span></button>
+            <button class="choice-card" type="button" data-situation="自由設定" aria-pressed="false"><strong>自由設定</strong><span>自分のアイデアから作る</span></button>
+          </div>
+          <input type="hidden" name="situation" value="NTR・関係の揺らぎ">
+        </fieldset>
+        <fieldset class="choice-group">
+          <legend>物語の骨組み</legend>
+          <div class="mode-toggle" role="group" aria-label="骨組みの作り方">
+            <button type="button" class="mode-button selected" data-story-mode="template" aria-pressed="true">既存テンプレートから選ぶ</button>
+            <button type="button" class="mode-button" data-story-mode="custom" aria-pressed="false">自分でフローを組む</button>
+          </div>
+          <div id="template-flow" class="flow-preview" aria-live="polite"></div>
+          <div id="custom-flow" class="custom-flow" hidden>
+            <p class="field-help">場面カードを追加・並べ替えます。分岐先と結末は下で設定できます。</p>
+            <div id="flow-nodes" class="flow-nodes"></div>
+            <div class="flow-actions">
+              <button id="add-flow-node" class="button ghost" type="button">＋ 場面を追加</button>
+              <label>分岐・結末
+                <select name="story_branch">
+                  <option value="関係修復">関係修復</option>
+                  <option value="決別">決別</option>
+                  <option value="新しい関係">新しい関係</option>
+                  <option value="余韻を残す">余韻を残す</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+        <div class="adult-note"><strong>成人キャラクター限定</strong><span>この作品に登場する人物は全員成人として設定します。</span></div>
         <div class="field-row">
           <label>ジャンル
             <select name="genre">
@@ -92,7 +130,7 @@
       <div class="step-heading">
         <span class="eyebrow">STEP 2</span>
         <h1>キャラクターを選ぶ</h1>
-        <p>候補を確認・編集してください。確定した設定は全ページで使います。</p>
+        <p>候補を確認・編集してください。年齢は成人の範囲で設定し、ボーイッシュなどの属性も調整できます。</p>
       </div>
       <section id="character-approval" class="wizard-card" hidden>
         <div id="character-cards" class="character-cards"></div>
@@ -110,10 +148,39 @@
       </div>
     </section>
 
-    <!-- 3. 漫画生成 -->
+    <!-- 3. 絵コンテ・ネーム・ラフ -->
+    <section class="wizard-step" id="step-storyboard" hidden>
+      <div class="step-heading">
+        <span class="eyebrow">STEP 3 · STORYBOARD</span>
+        <h1>絵コンテ・ネームを確認する</h1>
+        <p>完成絵を作る前に、コマの順番・カメラ・芝居・仮セリフを整えます。ラフを見て直してから清書へ進めます。</p>
+      </div>
+      <section class="storyboard-guidance wizard-card">
+        <strong>漫画制作の手順</strong>
+        <span>脚本 → ネーム（読み順・構図・セリフ）→ ラフ（ポーズと画面の確認）→ 清書</span>
+      </section>
+      <div class="storyboard-toolbar">
+        <label id="storyboard-page-control" for="storyboard-page-select">ページ
+          <select id="storyboard-page-select" aria-label="絵コンテのページ"></select>
+        </label>
+        <span id="storyboard-save-state" class="storyboard-save-state">未確認のネーム</span>
+      </div>
+      <div id="storyboard-board" class="storyboard-board" aria-live="polite"></div>
+      <div class="storyboard-actions">
+        <button id="storyboard-save-button" class="button primary" type="button" disabled>ネームを保存・確認</button>
+        <button id="storyboard-rough-button" class="button dark" type="button" disabled>ラフ画像を作る</button>
+        <button id="storyboard-final-button" class="button primary" type="button" disabled>ラフを採用して清書へ</button>
+      </div>
+      <div class="wizard-nav">
+        <button class="button ghost" type="button" data-goto="characters">← キャラ選択へ戻る</button>
+        <span class="step-note">ラフは低ステップで生成されます。構図を確認してから高品質生成に進んでください。</span>
+      </div>
+    </section>
+
+    <!-- 4. 漫画生成 -->
     <section class="wizard-step" id="step-generate" hidden>
       <div class="step-heading">
-        <span class="eyebrow">STEP 3</span>
+        <span class="eyebrow">STEP 4</span>
         <h1>漫画を生成する</h1>
         <p>シナリオ生成のあと、コマ画像を生成します。進捗はここだけ見れば大丈夫です。</p>
       </div>
@@ -143,10 +210,10 @@
       </div>
     </section>
 
-    <!-- 4. 精度確認 -->
+    <!-- 5. 精度確認 -->
     <section class="wizard-step" id="step-accuracy" hidden>
       <div class="step-heading">
-        <span class="eyebrow">STEP 4</span>
+        <span class="eyebrow">STEP 5</span>
         <h1>精度を確認する</h1>
         <p>品質チェックと採点結果だけを見ます。悪ければここで採点・修正を回します。</p>
       </div>
@@ -171,10 +238,10 @@
       </div>
     </section>
 
-    <!-- 5. 漫画確認 -->
+    <!-- 6. 漫画確認 -->
     <section class="wizard-step" id="step-confirm" hidden>
       <div class="step-heading">
-        <span class="eyebrow">STEP 5</span>
+        <span class="eyebrow">STEP 6</span>
         <h1>漫画を確認する</h1>
         <p>完成ページだけを見ます。気に入らなければ次で吹き出しとオノマトペを直せます。</p>
       </div>
@@ -215,10 +282,10 @@
       </div>
     </section>
 
-    <!-- 6. 漫画編集 -->
+    <!-- 7. 漫画編集 -->
     <section class="wizard-step" id="step-edit" hidden>
       <div class="step-heading">
-        <span class="eyebrow">STEP 6</span>
+        <span class="eyebrow">STEP 7</span>
         <h1>吹き出しとオノマトペを編集する</h1>
         <p>ページ上の丸をドラッグで移動。右側で文言・種類・オノマトペを直して、保存で再レタリングします。</p>
       </div>
@@ -291,6 +358,13 @@
         </div>
         <button id="settings-close-button" class="icon-button" type="button" aria-label="閉じる">×</button>
       </div>
+      <section class="integration-diagnostics" aria-live="polite">
+        <div class="integration-diagnostics-heading">
+          <div><strong>AI連携診断</strong><p>保存済み設定のOllamaモデル、画像モデル、必要なPythonパッケージを確認します。</p></div>
+          <button id="integration-check-button" class="button ghost" type="button">接続を確認</button>
+        </div>
+        <div id="integration-status" class="integration-status">未確認</div>
+      </section>
       <div class="settings-grid">
         <label>Ollama接続先
           <input name="ollama_url" type="url" required>
