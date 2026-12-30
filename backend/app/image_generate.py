@@ -1197,11 +1197,15 @@ def generate_panel_images(
             # 顔数一致で最も崩れの少ないものを採用する（速度より完成度）。
             # MANGA_CANDIDATES=1 のときは従来通り1枚だけ生成する。
             total_candidates = candidate_count(environ)
+            # 候補3枚とも髪明度が外れるコマがあったため、最良候補が
+            # 90点未満なら最大6枚まで追加生成する（速度より完成度）。
+            candidate_limit = total_candidates
             expected_count = len(panel.get("characters") or [])
             composition = panel.get("composition", "")
             best = None
             candidate_records = []
-            for cand_index in range(total_candidates):
+            cand_index = 0
+            while cand_index < candidate_limit:
                 cand_seed = panel_seed + cand_index * 100003
                 generator = torch_module.Generator(device=device).manual_seed(cand_seed)
                 used_img2img = False
@@ -1264,6 +1268,11 @@ def generate_panel_images(
                 # 満点候補が出たら残りは生成しない（無駄な時間を避ける）。
                 if scored["score"] is not None and scored["score"] >= 100:
                     break
+                cand_index += 1
+                if (cand_index >= candidate_limit and total_candidates >= 2
+                        and candidate_limit < 6
+                        and best is not None and (best[0]["score"] or 0) < 90):
+                    candidate_limit = 6
             scored, finished, chosen_seed, used_img2img = best
             suffix = STAGE_CONFIG[stage]["suffix"]
             image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
