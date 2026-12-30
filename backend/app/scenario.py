@@ -161,6 +161,28 @@ def build_generation_prompt(prompt: str, story_text: str = "", page_count: int =
 {"size":"large","effect":"breakout","composition":"action_blur","scene":"横断歩道","characters":["主人公"],"action":"風を切って手紙をつかむ","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"バッ","transition":"none"}
 ]}]}
 """
+    director_context = ""
+    if page_count > 1:
+        try:
+            from .director import plan_pages
+            lines = []
+            for page in plan_pages(page_count):
+                notes = []
+                if page["showcase_panel"]:
+                    notes.append("見せ場の大ゴマを1つ")
+                if page["page_turn_hook"]:
+                    notes.append("最後のコマは次ページへの引き")
+                if page["climax"]:
+                    notes.append("クライマックス")
+                if page.get("after_page_turn"):
+                    notes.append("めくった直後なので冒頭に見せ場を置ける")
+                lines.append("{}ページ目（{}、見開き{}側）: {}".format(
+                    page["page"], page["role"],
+                    "左" if page["spread_side"] == "left" else "右",
+                    "、".join(notes) or "展開を進める"))
+            director_context = "\n全体構成（上位計画）:\n" + "\n".join(lines) + "\n"
+        except Exception:
+            director_context = ""
     story_context = (
         "\n先に作成した短い物語文:\n"
         + story_text
@@ -200,6 +222,7 @@ def build_generation_prompt(prompt: str, story_text: str = "", page_count: int =
         + few_shot
         + "\n入力:\n"
         + prompt
+        + director_context
         + story_context
         + "\n出力:"
     )
