@@ -23,6 +23,7 @@ const imageButton = document.querySelector("#image-button");
 const rewriteDialogueButton = document.querySelector("#rewrite-dialogue-button");
 const evaluateButton = document.querySelector("#evaluate-button");
 const datasetButton = document.querySelector("#dataset-button");
+const backupButton = document.querySelector("#backup-button");
 const templateSelect = document.querySelector("#template");
 const pageImage = document.querySelector("#page-image");
 const panelsContainer = document.querySelector("#panels");
@@ -1451,6 +1452,23 @@ datasetButton.addEventListener("click", async () => {
     status.textContent = error.message;
   } finally {
     datasetButton.disabled = false;
+  }
+});
+
+backupButton.addEventListener("click", async () => {
+  backupButton.disabled = true;
+  status.textContent = "バックアップを作成しています";
+  try {
+    const response = await fetch(`${API}/api/backup/export`, {method: "POST"});
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    const megabytes = (result.backup_bytes / (1024 * 1024)).toFixed(1);
+    status.textContent = `バックアップ完了: 画像${result.image_count}枚 / ${megabytes}MB`;
+    window.open(`${API}/api/backup/download`, "_blank");
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    backupButton.disabled = false;
   }
 });
 
