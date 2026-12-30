@@ -15,6 +15,7 @@ const characterCards = document.querySelector("#character-cards");
 const regenerateCharactersButton = document.querySelector("#regenerate-characters");
 const autoApproveCharactersButton = document.querySelector("#auto-approve-characters");
 const approveCharactersButton = document.querySelector("#approve-characters");
+const generateReferencesButton = document.querySelector("#generate-references");
 const status = document.querySelector("#status");
 const scenario = document.querySelector("#scenario");
 const layoutButton = document.querySelector("#layout-button");
@@ -1235,6 +1236,31 @@ regenerateCharactersButton.addEventListener("click", async () => {
 });
 
 approveCharactersButton.addEventListener("click", submitScenarioWithCharacters);
+
+generateReferencesButton?.addEventListener("click", async () => {
+  if (!currentWorkId) {
+    status.textContent = "先にシナリオとキャラクター案を作ってください";
+    return;
+  }
+  generateReferencesButton.disabled = true;
+  status.textContent = "設定画を生成しています（顔・服装の固定用）";
+  try {
+    await persistCurrentScenario();
+    const response = await fetch(
+      `${API}/api/works/${currentWorkId}/reference-images/generate?seed=2026`,
+      { method: "POST" },
+    );
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    const job = await pollJob(result.job.id, "設定画生成", 120);
+    if (job.status === "failed") throw new Error(job.error || "設定画生成に失敗しました");
+    status.textContent = "設定画ができました。漫画生成で参照されます";
+  } catch (error) {
+    status.textContent = `設定画生成に失敗しました: ${error.message}`;
+  } finally {
+    generateReferencesButton.disabled = false;
+  }
+});
 autoApproveCharactersButton.addEventListener("click", submitScenarioWithCharacters);
 
 saveScenarioButton.addEventListener("click", async () => {
