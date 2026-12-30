@@ -148,6 +148,8 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
     from PIL import Image
 
     from .lettering import (
+        audit_extreme_closeup,
+        audit_ghost_double,
         audit_no_face,
         audit_split_faces,
         audit_split_screen,
@@ -181,6 +183,11 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
         if face_available:
             for warning in audit_no_face(boxes, expected_count, composition):
                 audits.append({"panel_no": panel_no, **warning})
+            for warning in audit_extreme_closeup(
+                    boxes, width, height, composition):
+                audits.append({"panel_no": panel_no, **warning})
+            for warning in audit_ghost_double(boxes, expected_count, width):
+                audits.append({"panel_no": panel_no, **warning})
     return audits
 
 
@@ -190,6 +197,8 @@ GEOMETRY_SCORE_CAPS = {
     "too_many_faces": 69,
     "split_screen": 59,
     "no_face": 59,
+    "extreme_closeup": 59,
+    "ghost_double": 69,
 }
 
 
