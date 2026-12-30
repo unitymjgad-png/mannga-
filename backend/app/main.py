@@ -786,6 +786,7 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     index + 1,
                     panel_images[index + 1],
                     len(panel.get("characters") or []),
+                    panel.get("composition", ""),
                 )
                 for index, panel in enumerate(scenario_panels)
                 if index + 1 in panel_images
