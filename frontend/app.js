@@ -620,6 +620,19 @@ function renderScenarioEditor(scenarioData) {
     appendSelectField(card, "ページ演出", panel.effect || "none", ["none", "breakout", "bleed"], value => {
       panel.effect = value;
     });
+    const sceneTags = ["", "introduction", "daily", "approach", "tension", "climax", "afterglow", "transition", "silent_beat"];
+    if (!sceneTags.includes(panel.scene_tag)) panel.scene_tag = "";
+    appendSelectField(card, "場面タグ", panel.scene_tag || "", sceneTags, value => {
+      panel.scene_tag = value;
+      const spec = {
+        introduction: ["wide_shot", "medium"], daily: ["medium_shot", "small"],
+        approach: ["medium_shot", "medium"], tension: ["close_up_eyes", "medium"],
+        climax: ["medium_shot", "large"], afterglow: ["wide_shot", "medium"],
+        transition: ["wide_shot", "small"], silent_beat: ["detail", "small"],
+      }[value];
+      if (spec) { panel.composition = spec[0]; panel.size = spec[1]; }
+      renderScenarioEditor(currentScenario);
+    });
     if (!["none", "scene_change", "time_skip", "flashback"].includes(panel.transition)) panel.transition = "none";
     appendSelectField(card, "場面転換", panel.transition || "none", ["none", "scene_change", "time_skip", "flashback"], value => {
       panel.transition = value;
