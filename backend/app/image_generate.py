@@ -928,7 +928,7 @@ def generate_panel_images(
                         image=base,
                         strength=STAGE_CONFIG[stage]["strength"],
                         num_inference_steps=min(60, int(STAGE_CONFIG[stage]["steps"] / STAGE_CONFIG[stage]["strength"])),
-                        guidance_scale=4.5,
+                        guidance_scale=6.0,
                         generator=generator,
                         **reference_kwargs,
                     )
@@ -942,7 +942,7 @@ def generate_panel_images(
                     height=image_height,
                     width=image_width,
                     num_inference_steps=STAGE_CONFIG[stage]["steps"],
-                    guidance_scale=4.5,
+                    guidance_scale=6.0,
                     generator=generator,
                     **reference_kwargs,
                 )
@@ -962,6 +962,13 @@ def generate_panel_images(
                 "img2img": used_img2img,
                 "reference_image": reference_path,
             })
+        # 目視評価と原因切り分けのため、実際に使ったプロンプトを保存する。
+        try:
+            (output_dir / "prompts.json").write_text(
+                json.dumps(results, ensure_ascii=False, indent=2),
+                encoding="utf-8")
+        except Exception:
+            pass
         return {
             "panels": results,
             "character_designs": scenario.get("character_designs", []),
