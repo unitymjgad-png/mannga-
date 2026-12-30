@@ -76,6 +76,73 @@ def choose_template(panel_count: int, requested: str = "") -> str:
     return "4-grid"
 
 
+def panel_importance(panel: Dict) -> float:
+    """コマの重要度。見せ場ほど大きく、間・転換ほど小さくする目安。"""
+    weight = {"large": 1.6, "medium": 1.15, "normal": 1.0, "small": 0.7}.get(
+        panel.get("size", "normal"), 1.0)
+    if panel.get("effect") in {"breakout", "bleed"}:
+        weight *= 1.25
+    if panel.get("composition") in {"wide_shot", "action_blur"}:
+        weight *= 1.1
+    if panel.get("transition") in {"scene_change", "time_skip", "flashback"}:
+        weight *= 0.85
+    dialogue = panel.get("dialogue") or panel.get("draft_dialogue") or []
+    if len(dialogue) >= 2:
+        weight *= 1.1
+    return weight
+
+
+def weighted_frames(frames: List[PanelFrame], panels: List[Dict]) -> List[PanelFrame]:
+    """重要度でコマ枠の大きさを調整する。段の合計高さ・幅と読み順は保つ。
+
+    同じ段（yが同じ）のコマは幅を、段同士は高さを重要度で配分し直す。
+    極端にならないよう倍率は0.75〜1.35に制限する。
+    """
+    if len(frames) != len(panels) or len(frames) < 2:
+        return list(frames)
+    weights = [panel_importance(panel) for panel in panels]
+    rows: Dict[int, List[int]] = {}
+    for index, frame in enumerate(frames):
+        rows.setdefault(frame.y, []).append(index)
+    row_ys = sorted(rows)
+    # 段の高さを重要度平均で配分（段間の隙間は元のまま）
+    total_height = sum(frames[rows[y][0]].height for y in row_ys)
+    row_weights = []
+    for y in row_ys:
+        members = rows[y]
+        base = frames[members[0]].height
+        avg = sum(weights[i] for i in members) / len(members)
+        row_weights.append(base * min(1.35, max(0.75, avg)))
+    scale = total_height / sum(row_weights)
+    result: List[Optional[PanelFrame]] = [None] * len(frames)
+    y_cursor = row_ys[0]
+    for row_index, y in enumerate(row_ys):
+        members = rows[y]
+        height = int(round(row_weights[row_index] * scale))
+        if row_index == len(row_ys) - 1:
+            height = frames[members[0]].y + frames[members[0]].height - y_cursor
+        # 段内の幅配分。右から左の並び（x降順が読み順）を保つ
+        total_width = sum(frames[i].width for i in members)
+        left_edge = min(frames[i].x for i in members)
+        right_edge = max(frames[i].x + frames[i].width for i in members)
+        gaps = (right_edge - left_edge) - total_width
+        raw = [frames[i].width * min(1.35, max(0.75, weights[i])) for i in members]
+        width_scale = total_width / sum(raw)
+        widths = [max(80, int(round(value * width_scale))) for value in raw]
+        widths[-1] += total_width - sum(widths)
+        x_cursor = right_edge
+        for position, index in enumerate(members):
+            width = widths[position]
+            x_cursor -= width
+            result[index] = PanelFrame(x_cursor, y_cursor, width, height)
+            x_cursor -= gaps // max(1, len(members) - 1) if len(members) > 1 else 0
+        next_y = row_ys[row_index + 1] if row_index + 1 < len(row_ys) else None
+        if next_y is not None:
+            gap = next_y - (y + frames[members[0]].height)
+            y_cursor += height + gap
+    return [frame for frame in result if frame is not None]
+
+
 def _frame_box(frame: PanelFrame) -> Tuple[int, int, int, int]:
     return (frame.x, frame.y, frame.x + frame.width, frame.y + frame.height)
 
@@ -272,6 +339,8 @@ def render_placeholder_page(
     panels = scenario["pages"][0]["panels"] if scenario.get("pages") else []
     template_id = choose_template(len(panels), template_id)
     frames = TEMPLATES[template_id]
+    if template_id.startswith("dynamic-"):
+        frames = weighted_frames(frames, panels)
     image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
     _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
@@ -317,6 +386,8 @@ def render_generated_page(
     panels = scenario["pages"][0]["panels"] if scenario.get("pages") else []
     template_id = choose_template(len(panels), template_id)
     frames = TEMPLATES[template_id]
+    if template_id.startswith("dynamic-"):
+        frames = weighted_frames(frames, panels)
     image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
     _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
