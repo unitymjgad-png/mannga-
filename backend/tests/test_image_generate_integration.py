@@ -194,7 +194,7 @@ def test_generate_rough_panel_uses_fast_sketch_prompt_and_separate_file(tmp_path
         assert image.format == "PNG"
     call = pipeline_instances[0].calls[0]
     assert "loose monochrome manga pencil rough" in call["prompt"]
-    assert call["num_inference_steps"] == 8
+    assert call["num_inference_steps"] == 14
     assert call["negative_prompt"] == image_generate.ROUGH_NEGATIVE_PROMPT
 
 
