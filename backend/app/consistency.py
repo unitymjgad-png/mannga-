@@ -74,6 +74,27 @@ def monochrome_tone_text(text):
     return pattern.sub(replace, result)
 
 
+def hair_tone_of(text):
+    """髪タグの明度区分（light/medium/dark）を返す。無ければ空文字。
+
+    色名（bright pink hair）と明度指定（light-toned hair）の両方を受ける。
+    生成側で反対明度のネガティブを入れるための判定に使う。
+    """
+    converted = monochrome_tone_text(str(text or "")).lower()
+    match = re.search(r"(light|medium-dark|medium|dark)-toned[^,]*hair", converted)
+    if not match:
+        return ""
+    return "dark" if match.group(1) in ("dark", "medium-dark") else match.group(1)
+
+
+# 反対明度の髪をネガティブで抑える。候補採点の減点だけでは
+# 候補3枚とも髪明度が外れるコマがあり、生成側の制御が必要だった。
+_OPPOSITE_HAIR_NEGATIVE = {
+    "light": "dark hair, black hair",
+    "dark": "light hair, white hair, blonde hair",
+}
+
+
 def _tokens(text):
     # 文区切りでも分ける。"leather shoes. Natural hair" のような
     # 文をまたいだタグが髪タグとして重み付けされる事故を防ぐ。
@@ -168,6 +189,7 @@ def build_character_block(design):
         "name_en": name,
         "prompt_block": ", ".join(parts),
         "negative_block": ", ".join(must_avoid),
+        "hair_tone": hair_tone_of(" ".join(hair_tags) or lowered),
         "reference_image": design.get("reference_image") or "",
         "lora": design.get("lora") or "",
         "lora_weight": design.get("lora_weight"),
@@ -216,6 +238,13 @@ def panel_prompt_blocks(panel, bible):
     if bible.get("style_profile"):
         positive.append(bible["style_profile"])
     negative = [b["negative_block"] for b in cast if b["negative_block"]]
+    # 明暗両方のキャラがいるコマでは反対明度ネガティブが互いに打ち消し合う
+    # ため入れない。全員同じ明度方向のときだけ生成側で髪明度を寄せる。
+    tones = {b.get("hair_tone") for b in cast if b.get("hair_tone")}
+    if len(tones) == 1:
+        opposite = _OPPOSITE_HAIR_NEGATIVE.get(next(iter(tones)))
+        if opposite:
+            negative.append(opposite)
     return {
         "cast": [b["name"] for b in cast],
         "positive_blocks": positive,
