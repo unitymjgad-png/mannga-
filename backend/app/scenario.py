@@ -154,11 +154,11 @@ def build_generation_prompt(prompt: str, story_text: str = "", page_count: int =
     few_shot = """
 例:
 {"title":"落ちてきた手紙","pages":[{"panels":[
-{"size":"normal","effect":"none","composition":"wide_shot","scene":"駅前","characters":["主人公"],"action":"風で手紙が飛ぶ","expression":"驚く","draft_dialogue":[{"speaker":"主人公","text":"仮セリフ","bubble":"normal"}],"dialogue":[],"dialogue_manual":false,"sfx":""},
-{"size":"normal","effect":"none","composition":"close_up_eyes","scene":"駅前","characters":["主人公"],"action":"手紙に気づく","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":""},
-{"size":"normal","effect":"none","composition":"over_shoulder","scene":"横断歩道","characters":["主人公"],"action":"走り出す","expression":"決意","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"タッ"},
-{"size":"normal","effect":"none","composition":"low_angle","scene":"横断歩道","characters":["主人公"],"action":"手を伸ばす","expression":"真剣","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":""},
-{"size":"large","effect":"breakout","composition":"action_blur","scene":"横断歩道","characters":["主人公"],"action":"風を切って手紙をつかむ","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"バッ"}
+{"size":"normal","effect":"none","composition":"wide_shot","scene":"駅前","characters":["主人公"],"action":"風で手紙が飛ぶ","expression":"驚く","draft_dialogue":[{"speaker":"主人公","text":"仮セリフ","bubble":"normal"}],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
+{"size":"normal","effect":"none","composition":"close_up_eyes","scene":"駅前","characters":["主人公"],"action":"手紙に気づく","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
+{"size":"normal","effect":"none","composition":"over_shoulder","scene":"横断歩道","characters":["主人公"],"action":"走り出す","expression":"決意","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"タッ","transition":"none"},
+{"size":"normal","effect":"none","composition":"low_angle","scene":"横断歩道","characters":["主人公"],"action":"手を伸ばす","expression":"真剣","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"","transition":"none"},
+{"size":"large","effect":"breakout","composition":"action_blur","scene":"横断歩道","characters":["主人公"],"action":"風を切って手紙をつかむ","expression":"集中","draft_dialogue":[],"dialogue":[],"dialogue_manual":false,"sfx":"バッ","transition":"none"}
 ]}]}
 """
     story_context = (
@@ -174,7 +174,9 @@ def build_generation_prompt(prompt: str, story_text: str = "", page_count: int =
         "次の入力から{page_count}ページの漫画を作り、JSONだけを返してください。\n"
         "各ページは5〜7コマで、ページ間で物語が自然に続きます。ページをまたぐ起承転結を作り、最後のページで結末をまとめます。\n"
         "説明文、コードフェンス、前置きは禁止です。\n"
-        "全panelにsize, effect, composition, scene, characters, action, expression, draft_dialogue, dialogue, dialogue_manual, sfxを必ず含めます。\n"
+        "全panelにsize, effect, composition, scene, characters, action, expression, draft_dialogue, dialogue, dialogue_manual, sfx, transitionを必ず含めます。\n"
+        "transitionはnone、scene_change（場所が変わる）、time_skip（時間経過）、flashback（回想）のいずれかです。場面が変わるコマでは必ず明示し、そのコマは引きの構図で場所と時間を見せ直し、セリフを減らします。\n"
+        "登場人物の視線と体の向きは、読み順の次のコマ側（左方向）へ向けると視線誘導になります。会話コマでは相手を見る視線をactionに書いてください。\n"
         "draft_dialogueは絵を描くための仮の意図・要旨を示す短いセリフです。確定稿にせず、dialogueは必ず空配列、dialogue_manualはfalseにします。\n"
         "sizeはnormalまたはlarge、effectはnone、breakout、bleedのいずれかです。\n"
         "入力のキャラ属性に名前がある場合は、名前を変更せずcharacters配列で完全一致させ、"
@@ -296,6 +298,11 @@ def validate_generated_scenario(data: Dict) -> None:
             if not isinstance(panel["composition"], str) or panel["composition"] not in COMPOSITIONS:
                 raise ScenarioGenerationError(
                     "{}ページ目のコマ{}のcompositionが未対応です".format(page_no, index + 1)
+                )
+            transition = panel.get("transition", "none")
+            if transition not in {"none", "scene_change", "time_skip", "flashback"}:
+                raise ScenarioGenerationError(
+                    "{}ページ目のコマ{}のtransitionが未対応です".format(page_no, index + 1)
                 )
             sfx = panel.get("sfx", "")
             if not isinstance(sfx, str) or not is_valid_sfx(sfx):
