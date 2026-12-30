@@ -154,3 +154,17 @@ def test_generation_prompt_includes_director_plan_for_multi_page():
     assert "クライマックス" in prompt
     single = build_generation_prompt("入力", page_count=1)
     assert "全体構成（上位計画）" not in single
+
+
+def test_strip_design_parentheticals_removes_legacy_design_injection():
+    from backend.app.image_generate import strip_design_parentheticals
+
+    description = (
+        "Kenta (a tall man with short messy black hair, dark eyes, "
+        "navy jacket and white shirt) meets Misaki (long straight black "
+        "hair, brown eyes, beige knit sweater) at the station."
+    )
+    stripped = strip_design_parentheticals(description)
+    assert stripped == "Kenta meets Misaki at the station."
+    # 短い括弧は残す
+    assert strip_design_parentheticals("She smiles (softly).") == "She smiles (softly)."
