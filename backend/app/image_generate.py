@@ -534,6 +534,88 @@ def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", l
     return pipeline
 
 
+def ip_adapter_config(environ) -> Optional[dict]:
+    """IP-Adapter設定。環境変数が揃った場合のみ有効。
+
+    MANGA_IP_ADAPTER_PATH: ip-adapter-plus_sdxl_vit-h.safetensors のパス
+    MANGA_IP_ADAPTER_ENCODER: CLIP ViT-H image_encoder ディレクトリ
+    MANGA_IP_ADAPTER_SCALE: 参照の強さ（既定0.6、0で無効）
+    """
+    adapter_path = str(environ.get("MANGA_IP_ADAPTER_PATH", "") or "").strip()
+    encoder_path = str(environ.get("MANGA_IP_ADAPTER_ENCODER", "") or "").strip()
+    if not adapter_path or not encoder_path:
+        return None
+    try:
+        scale = float(environ.get("MANGA_IP_ADAPTER_SCALE", "0.6"))
+    except (TypeError, ValueError) as error:
+        raise ValueError("MANGA_IP_ADAPTER_SCALEは数値で指定してください") from error
+    if not 0.0 <= scale <= 1.0:
+        raise ValueError("MANGA_IP_ADAPTER_SCALEは0から1の範囲で指定してください")
+    if scale == 0.0:
+        return None
+    if not Path(adapter_path).expanduser().is_file():
+        raise FileNotFoundError("IP-Adapterが見つかりません: {}".format(adapter_path))
+    if not Path(encoder_path).expanduser().is_dir():
+        raise FileNotFoundError(
+            "IP-Adapterのimage encoderが見つかりません: {}".format(encoder_path))
+    return {"adapter_path": adapter_path, "encoder_path": encoder_path, "scale": scale}
+
+
+def attach_ip_adapter(pipeline, config: dict, torch_dtype, encoder_class=None):
+    """パイプラインにIP-Adapter Plus SDXL (ViT-H) を接続する。"""
+    if encoder_class is None:
+        from transformers import CLIPVisionModelWithProjection as encoder_class
+    image_encoder = encoder_class.from_pretrained(
+        config["encoder_path"], torch_dtype=torch_dtype)
+    adapter = Path(config["adapter_path"]).expanduser()
+    pipeline.load_ip_adapter(
+        str(adapter.parent), weight_name=adapter.name, image_encoder=image_encoder)
+    pipeline.set_ip_adapter_scale(config["scale"])
+    return pipeline
+
+
+def reference_image_for_panel(panel: dict, scenario: dict, output_dir, environ=None):
+    """コマの主キャラの設定画（参照画像）パス。無ければNone。
+
+    優先順: character_designs[].reference_image → output_dir/reference-<名前>.png
+    → MANGA_REFERENCE_IMAGE。複数キャラのコマは混線を避けるため先頭キャラのみ参照する。
+    """
+    environ = os.environ if environ is None else environ
+    characters = [str(c).strip() for c in (panel.get("characters") or []) if str(c).strip()]
+    designs = {}
+    for design in (scenario or {}).get("character_designs") or []:
+        if isinstance(design, dict) and design.get("name"):
+            designs[str(design["name"])] = design
+    for name in characters[:1]:
+        design = designs.get(name) or {}
+        candidates = [
+            design.get("reference_image"),
+            str(Path(output_dir) / "reference-{}.png".format(name)),
+        ]
+        for candidate in candidates:
+            if candidate and Path(str(candidate)).expanduser().is_file():
+                return str(Path(str(candidate)).expanduser())
+    fallback = str(environ.get("MANGA_REFERENCE_IMAGE", "") or "").strip()
+    if fallback and Path(fallback).expanduser().is_file():
+        return str(Path(fallback).expanduser())
+    return None
+
+
+def build_reference_prompt(design: dict) -> str:
+    """設定画（参照画像）生成用プロンプト。全身・正面・無地背景で固定要素を写す。"""
+    body = str(design.get("design", "") or "").strip()
+    must_keep = str(design.get("must_keep", "") or "").strip()
+    parts = [
+        "exactly one character, solo, adult",
+        must_keep,
+        body,
+        "full body, standing, facing viewer, neutral expression, plain white background, "
+        "monochrome manga ink style, clean line art, screentone shading, "
+        "masterpiece, best quality, score_7, safe, no text",
+    ]
+    return ", ".join(part for part in parts if part)
+
+
 def _device_and_dtype(torch_module):
     if getattr(torch_module, "cuda", None) and torch_module.cuda.is_available():
         return "cuda", torch_module.float16
@@ -591,6 +673,10 @@ def generate_panel_images(
         pipeline.to(device)
         if device == "cpu":
             pipeline.enable_attention_slicing()
+        ip_config = ip_adapter_config(environ)
+        if ip_config is not None:
+            attach_ip_adapter(pipeline, ip_config, torch_dtype)
+            pipeline.to(device)
 
         try:
             from .consistency import build_story_bible
@@ -619,6 +705,21 @@ def generate_panel_images(
             negative = ((ROUGH_NEGATIVE_PROMPT if stage in {"rough", "draft"} else NEGATIVE_PROMPT)
                         + (", " + negative_extra if negative_extra else ""))
             prev_image = previous_stage_image(output_dir, panel_number, stage)
+            reference_path = None
+            reference_kwargs = {}
+            if ip_config is not None:
+                reference_path = reference_image_for_panel(
+                    panel, scenario, output_dir, environ)
+                if reference_path:
+                    from PIL import Image as PILImage
+                    reference_kwargs["ip_adapter_image"] = PILImage.open(
+                        reference_path).convert("RGB")
+                    # 複数キャラのコマは参照が混線しやすいので弱める。
+                    char_count = len(panel.get("characters") or [])
+                    if hasattr(pipeline, "set_ip_adapter_scale"):
+                        pipeline.set_ip_adapter_scale(
+                            ip_config["scale"] if char_count <= 1
+                            else round(ip_config["scale"] * 0.75, 3))
             used_img2img = False
             if prev_image is not None:
                 # 前段階の絵を下敷きに線を足す（漫画の工程再現）。
@@ -638,6 +739,7 @@ def generate_panel_images(
                         num_inference_steps=min(60, int(STAGE_CONFIG[stage]["steps"] / STAGE_CONFIG[stage]["strength"])),
                         guidance_scale=4.5,
                         generator=generator,
+                        **reference_kwargs,
                     )
                     used_img2img = True
                 except Exception:
@@ -651,6 +753,7 @@ def generate_panel_images(
                     num_inference_steps=STAGE_CONFIG[stage]["steps"],
                     guidance_scale=4.5,
                     generator=generator,
+                    **reference_kwargs,
                 )
             suffix = STAGE_CONFIG[stage]["suffix"]
             image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
@@ -663,6 +766,7 @@ def generate_panel_images(
                 "width": image_width,
                 "height": image_height,
                 "img2img": used_img2img,
+                "reference_image": reference_path,
             })
         return {
             "panels": results,
