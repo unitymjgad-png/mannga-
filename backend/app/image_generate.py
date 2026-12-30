@@ -673,11 +673,32 @@ def build_reference_prompt(design: dict) -> str:
         "exactly one character, solo, adult",
         must_keep,
         body,
-        "full body, standing, facing viewer, neutral expression, plain white background, "
-        "monochrome manga ink style, clean line art, screentone shading, "
-        "masterpiece, best quality, score_7, safe, no text",
+        "upper body, standing, facing viewer, neutral expression, plain white background, "
+        "fully clothed, outfit clearly visible, hairstyle clearly visible, "
+        "monochrome manga ink style, clean finished line art, screentone shading, "
+        "character design sheet, masterpiece, best quality, score_7, safe, no text",
     ]
     return ", ".join(part for part in parts if part)
+
+
+REFERENCE_NEGATIVE = (
+    "sketch, pencil rough, rough lines, unfinished, nude, bare shoulders, "
+    "hair covering body, hair texture filling frame, close-up hair, "
+    "text, letters, watermark, multiple characters, duplicate"
+)
+
+
+def crop_reference_image(image):
+    """参照画像を顔・上半身寄りに切り抜く。
+
+    全身・髪の質感が強い参照はIP-Adapterが構図と質感を引っ張り、
+    コマが髪テクスチャで埋まる崩壊を起こした。中央上部の正方形に
+    切り抜いて顔と服装の特徴だけを渡す。
+    """
+    width, height = image.size
+    side = min(width, int(height * 0.62))
+    left = max(0, (width - side) // 2)
+    return image.crop((left, 0, left + side, side))
 
 
 def generate_reference_images(
@@ -725,7 +746,7 @@ def generate_reference_images(
                 int(seed) + index * 101)
             image = pipeline(
                 prompt=build_reference_prompt(design),
-                negative_prompt=NEGATIVE_PROMPT,
+                negative_prompt=NEGATIVE_PROMPT + ", " + REFERENCE_NEGATIVE,
                 width=832,
                 height=1216,
                 num_inference_steps=35,
@@ -845,14 +866,14 @@ def generate_panel_images(
                     panel, scenario, output_dir, environ)
                 if reference_path:
                     from PIL import Image as PILImage
-                    reference_kwargs["ip_adapter_image"] = PILImage.open(
-                        reference_path).convert("RGB")
+                    reference_kwargs["ip_adapter_image"] = crop_reference_image(
+                        PILImage.open(reference_path).convert("RGB"))
                     # 複数キャラのコマは参照が混線しやすいので弱める。
                     char_count = len(panel.get("characters") or [])
                     if hasattr(pipeline, "set_ip_adapter_scale"):
                         pipeline.set_ip_adapter_scale(
                             ip_config["scale"] if char_count <= 1
-                            else round(ip_config["scale"] * 0.75, 3))
+                            else round(ip_config["scale"] * 0.5, 3))
             used_img2img = False
             if prev_image is not None:
                 # 前段階の絵を下敷きに線を足す（漫画の工程再現）。
