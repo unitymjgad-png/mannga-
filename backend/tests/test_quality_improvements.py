@@ -44,10 +44,10 @@ def test_build_panel_prompt_count_and_anatomy():
         "composition": "medium_shot",
     }
     prompt = build_panel_prompt(panel)
-    assert "exactly two characters" in prompt
+    assert "two people only" in prompt
     assert "five natural fingers" in prompt
     solo = build_panel_prompt({**panel, "characters": ["主人公"]})
-    assert "exactly one character" in solo
+    assert "solo" in solo
 
 
 def test_build_panel_prompt_injects_fixed_character_block():
