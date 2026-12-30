@@ -145,3 +145,12 @@ def test_repair_actions_hands_route_to_inpaint():
               "読み順": 95, "話のつながり": 90}
     actions = repair_actions(scores)
     assert actions[0]["action"] == "inpaint_hands"
+
+
+def test_generation_prompt_includes_director_plan_for_multi_page():
+    from backend.app.scenario import build_generation_prompt
+    prompt = build_generation_prompt("入力", page_count=4)
+    assert "全体構成（上位計画）" in prompt
+    assert "クライマックス" in prompt
+    single = build_generation_prompt("入力", page_count=1)
+    assert "全体構成（上位計画）" not in single
