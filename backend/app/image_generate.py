@@ -498,7 +498,7 @@ def generate_images_cli():
     print(json.dumps(result, ensure_ascii=False))
 
 
-def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", lora_weight=0.0):
+def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", lora_weight=0.0, image_encoder=None):
     """Load a local SDXL checkpoint or Diffusers repository, then optional LoRA."""
     try:
         lora_weight = float(lora_weight)
@@ -516,14 +516,17 @@ def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", l
     if model_path_obj.is_file():
         if model_path_obj.suffix.lower() not in {".safetensors", ".ckpt"}:
             raise ValueError("画像モデルのチェックポイントは.safetensorsまたは.ckptにしてください")
+        extra = {"image_encoder": image_encoder} if image_encoder is not None else {}
         pipeline = pipeline_class.from_single_file(
-            str(model_path_obj), torch_dtype=torch_dtype
+            str(model_path_obj), torch_dtype=torch_dtype, **extra
         )
     elif model_path_obj.is_dir() or not model_path.startswith("/"):
+        extra = {"image_encoder": image_encoder} if image_encoder is not None else {}
         pipeline = pipeline_class.from_pretrained(
             model_path,
             torch_dtype=torch_dtype,
             use_safetensors=True,
+            **extra,
         )
     else:
         raise FileNotFoundError("画像モデルが見つかりません: {}".format(model_path))
@@ -563,13 +566,11 @@ def ip_adapter_config(environ) -> Optional[dict]:
 
 def attach_ip_adapter(pipeline, config: dict, torch_dtype, encoder_class=None):
     """パイプラインにIP-Adapter Plus SDXL (ViT-H) を接続する。"""
-    if encoder_class is None:
-        from transformers import CLIPVisionModelWithProjection as encoder_class
-    image_encoder = encoder_class.from_pretrained(
-        config["encoder_path"], torch_dtype=torch_dtype)
     adapter = Path(config["adapter_path"]).expanduser()
+    # image encoderはパイプライン生成時に渡す（公式手順）。ここで再読込すると
+    # sdxl_models/image_encoder（ViT-bigG、Plus用ではない）を拾う恐れがある。
     pipeline.load_ip_adapter(
-        str(adapter.parent), weight_name=adapter.name, image_encoder=image_encoder)
+        str(adapter.parent), weight_name=adapter.name, image_encoder_folder=None)
     pipeline.set_ip_adapter_scale(config["scale"])
     return pipeline
 
@@ -664,16 +665,22 @@ def generate_panel_images(
     lora_path = environ.get("MANGA_LORA_PATH", "")
     lora_weight = environ.get("MANGA_LORA_WEIGHT", "0")
     device, torch_dtype = _device_and_dtype(torch_module)
+    ip_config = ip_adapter_config(environ)
+    image_encoder = None
+    if ip_config is not None:
+        from transformers import CLIPVisionModelWithProjection
+        image_encoder = CLIPVisionModelWithProjection.from_pretrained(
+            ip_config["encoder_path"], torch_dtype=torch_dtype)
     pipeline = None
     results = []
     try:
         pipeline = load_image_pipeline(
-            model_path, torch_dtype, pipeline_class, lora_path, lora_weight
+            model_path, torch_dtype, pipeline_class, lora_path, lora_weight,
+            image_encoder=image_encoder,
         )
         pipeline.to(device)
         if device == "cpu":
             pipeline.enable_attention_slicing()
-        ip_config = ip_adapter_config(environ)
         if ip_config is not None:
             attach_ip_adapter(pipeline, ip_config, torch_dtype)
             pipeline.to(device)
