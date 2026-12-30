@@ -408,7 +408,7 @@ def generate_reference_images(work_id: str, seed: int = 2026):
                 if str(character.get(key, "")).strip()
             )
             designs.append({"name": name, "design": design_text,
-                            "must_keep": design_text})
+                            "must_keep": design_text, "provisional": True})
         if designs:
             work["scenario_json"]["character_designs"] = designs
             database.update_work_scenario(work_id, work["scenario_json"])
