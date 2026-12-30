@@ -638,6 +638,91 @@ def previous_stage_image(output_dir, panel_number: int, stage: str):
     return path if path.exists() else None
 
 
+def candidate_count(environ=None) -> int:
+    """1コマあたりの候補数。速度より完成度の方針で複数候補から選ぶ。
+
+    MANGA_CANDIDATES（既定1、1〜6に丸める）。候補はseedをずらして
+    生成し、幾何監査と顔数一致で最も崩れの少ないものを採用する。
+    """
+    environ = os.environ if environ is None else environ
+    try:
+        count = int(environ.get("MANGA_CANDIDATES", "1"))
+    except (TypeError, ValueError):
+        count = 1
+    return max(1, min(6, count))
+
+
+# 候補採点で幾何監査の警告コードにかける減点。
+CANDIDATE_AUDIT_PENALTIES = {
+    "split_face": 45,
+    "split_screen": 45,
+    "no_face": 40,
+    "extreme_closeup": 35,
+    "too_many_faces": 30,
+    "ghost_double": 25,
+}
+
+
+def score_candidate_image(image, expected_count: int = 0,
+                          composition: str = "") -> dict:
+    """候補画像を幾何監査と顔数一致で採点する（100点満点）。
+
+    顔検出が使えない環境では顔数判定をせず、分割画面と階調だけ見る。
+    髪型そのものの一致は測れないため、崩れの少ない候補を選ぶ仕組み。
+    """
+    score = 100.0
+    warnings = []
+    face_count = None
+    try:
+        lettering = _import_sibling("lettering")
+    except Exception:
+        lettering = None
+    width, height = image.size
+    if lettering is not None:
+        try:
+            for warning in lettering.audit_split_screen(image.convert("RGB")):
+                warnings.append(warning)
+        except Exception:
+            pass
+        if lettering.face_detection_available():
+            try:
+                normalized = lettering.detect_face_boxes(image.convert("RGB"))
+            except Exception:
+                normalized = []
+            face_count = len(normalized)
+            boxes = [
+                (x0 * width, y0 * height, x1 * width, y1 * height)
+                for x0, y0, x1, y1 in normalized
+            ]
+            for audit in (
+                lettering.audit_split_faces(boxes, expected_count, width),
+                lettering.audit_no_face(boxes, expected_count, composition),
+                lettering.audit_extreme_closeup(boxes, width, height, composition),
+                lettering.audit_ghost_double(boxes, expected_count, width),
+            ):
+                warnings.extend(audit)
+            if expected_count > 0:
+                # 人数不一致は一貫性の前に崩れ。不足・過多とも重く減点。
+                score -= 25 * abs(face_count - expected_count)
+    for warning in warnings:
+        score -= CANDIDATE_AUDIT_PENALTIES.get(warning.get("code"), 15)
+    # 階調が潰れた候補（真っ白・真っ黒寄り）を避ける。
+    try:
+        gray = image.convert("L")
+        extrema = gray.getextrema()
+        if extrema[1] - extrema[0] < 60:
+            score -= 20
+            warnings.append({"code": "flat_tone",
+                             "message": "階調が潰れている"})
+    except Exception:
+        pass
+    return {
+        "score": max(0.0, score),
+        "face_count": face_count,
+        "warnings": [w.get("code", "") for w in warnings],
+    }
+
+
 def generate_images_cli():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-json", required=True)
@@ -1058,56 +1143,92 @@ def generate_panel_images(
                     reference_path = None
                 if hasattr(pipeline, "set_ip_adapter_scale"):
                     pipeline.set_ip_adapter_scale(scale)
-            used_img2img = False
-            if prev_image is not None:
-                # 前段階の絵を下敷きに線を足す（漫画の工程再現）。
-                # 同seed txt2imgより構図が保たれる。
-                try:
-                    if img2img_class is None:
-                        from diffusers import StableDiffusionXLImg2ImgPipeline as img2img_class
-                    from PIL import Image as PILImage
-                    base = PILImage.open(prev_image).convert("RGB").resize(
-                        (image_width, image_height))
-                    img2img = img2img_class(**pipeline.components)
-                    output = img2img(
+            # 候補選択: seedをずらして複数候補を生成し、幾何監査と
+            # 顔数一致で最も崩れの少ないものを採用する（速度より完成度）。
+            # MANGA_CANDIDATES=1 のときは従来通り1枚だけ生成する。
+            total_candidates = candidate_count(environ)
+            expected_count = len(panel.get("characters") or [])
+            composition = panel.get("composition", "")
+            best = None
+            candidate_records = []
+            for cand_index in range(total_candidates):
+                cand_seed = panel_seed + cand_index * 100003
+                generator = torch_module.Generator(device=device).manual_seed(cand_seed)
+                used_img2img = False
+                output = None
+                if prev_image is not None:
+                    # 前段階の絵を下敷きに線を足す（漫画の工程再現）。
+                    try:
+                        if img2img_class is None:
+                            from diffusers import StableDiffusionXLImg2ImgPipeline as img2img_class
+                        from PIL import Image as PILImage
+                        base = PILImage.open(prev_image).convert("RGB").resize(
+                            (image_width, image_height))
+                        img2img = img2img_class(**pipeline.components)
+                        output = img2img(
+                            prompt=prompt,
+                            negative_prompt=negative,
+                            image=base,
+                            strength=STAGE_CONFIG[stage]["strength"],
+                            num_inference_steps=min(60, int(STAGE_CONFIG[stage]["steps"] / STAGE_CONFIG[stage]["strength"])),
+                            guidance_scale=6.0,
+                            generator=generator,
+                            **reference_kwargs,
+                        )
+                        used_img2img = True
+                    except Exception:
+                        used_img2img = False
+                if not used_img2img:
+                    output = pipeline(
                         prompt=prompt,
                         negative_prompt=negative,
-                        image=base,
-                        strength=STAGE_CONFIG[stage]["strength"],
-                        num_inference_steps=min(60, int(STAGE_CONFIG[stage]["steps"] / STAGE_CONFIG[stage]["strength"])),
+                        height=image_height,
+                        width=image_width,
+                        num_inference_steps=STAGE_CONFIG[stage]["steps"],
                         guidance_scale=6.0,
                         generator=generator,
                         **reference_kwargs,
                     )
-                    used_img2img = True
-                except Exception:
-                    used_img2img = False
-            if not used_img2img:
-                output = pipeline(
-                    prompt=prompt,
-                    negative_prompt=negative,
-                    height=image_height,
-                    width=image_width,
-                    num_inference_steps=STAGE_CONFIG[stage]["steps"],
-                    guidance_scale=6.0,
-                    generator=generator,
-                    **reference_kwargs,
-                )
+                finished = output.images[0]
+                if mode == "monochrome":
+                    finished = apply_monochrome_finish(finished)
+                if total_candidates > 1:
+                    cand_path = output_dir / "panel-{}-cand{}.png".format(
+                        panel_number, cand_index + 1)
+                    finished.save(cand_path)
+                    scored = score_candidate_image(
+                        finished, expected_count, composition)
+                else:
+                    cand_path = None
+                    scored = {"score": None, "face_count": None, "warnings": []}
+                candidate_records.append({
+                    "index": cand_index + 1,
+                    "seed": cand_seed,
+                    "score": scored["score"],
+                    "face_count": scored["face_count"],
+                    "warnings": scored["warnings"],
+                    "image_path": str(cand_path) if cand_path else None,
+                })
+                if best is None or (scored["score"] or 0) > (best[0]["score"] or 0):
+                    best = (scored, finished, cand_seed, used_img2img)
+                # 満点候補が出たら残りは生成しない（無駄な時間を避ける）。
+                if scored["score"] is not None and scored["score"] >= 100:
+                    break
+            scored, finished, chosen_seed, used_img2img = best
             suffix = STAGE_CONFIG[stage]["suffix"]
             image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
-            finished = output.images[0]
-            if mode == "monochrome":
-                finished = apply_monochrome_finish(finished)
             finished.save(image_path)
             results.append({
                 "panel_no": panel_number,
                 "prompt": prompt,
-                "seed": panel_seed,
+                "seed": chosen_seed,
                 "image_path": str(image_path),
                 "width": image_width,
                 "height": image_height,
                 "img2img": used_img2img,
                 "reference_image": reference_path,
+                "candidates": candidate_records,
+                "candidate_score": scored["score"],
             })
         # 目視評価と原因切り分けのため、実際に使ったプロンプトを保存する。
         try:
