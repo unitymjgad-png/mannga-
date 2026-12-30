@@ -24,19 +24,19 @@ NEGATIVE_PROMPT = (
 # 各段階は個別ファイルに保存され、確認・差し戻しができる。
 STAGE_CONFIG = {
     "rough": {
-        "steps": 8, "size_scale": 0.5, "suffix": "-rough",
+        "steps": 14, "size_scale": 0.75, "suffix": "-rough",
         "style": "loose monochrome manga pencil rough, simple shapes, visible light construction lines, clear silhouette and readable gesture, minimal background detail",
     },
     "draft": {
-        "steps": 16, "size_scale": 0.75, "suffix": "-draft", "strength": 0.65, "prev": "rough",
+        "steps": 20, "size_scale": 0.75, "suffix": "-draft", "strength": 0.75, "prev": "rough",
         "style": "monochrome manga underdrawing, defined contours, light pencil shading, clear facial features, simple background shapes",
     },
     "line": {
-        "steps": 24, "size_scale": 1.0, "suffix": "-line", "strength": 0.55, "prev": "draft",
+        "steps": 24, "size_scale": 1.0, "suffix": "-line", "strength": 0.6, "prev": "draft",
         "style": "monochrome manga line art, clean ink outlines, detailed hair strands, minimal screentone, white background areas",
     },
     "final": {
-        "steps": 35, "size_scale": 1.0, "suffix": "", "strength": 0.45, "prev": "line",
+        "steps": 35, "size_scale": 1.0, "suffix": "", "strength": 0.5, "prev": "line",
         "style": "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading",
     },
 }
@@ -634,7 +634,7 @@ def generate_panel_images(
                         negative_prompt=negative,
                         image=base,
                         strength=STAGE_CONFIG[stage]["strength"],
-                        num_inference_steps=STAGE_CONFIG[stage]["steps"],
+                        num_inference_steps=min(60, int(STAGE_CONFIG[stage]["steps"] / STAGE_CONFIG[stage]["strength"])),
                         guidance_scale=4.5,
                         generator=generator,
                     )
