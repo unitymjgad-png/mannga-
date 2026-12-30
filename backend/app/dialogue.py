@@ -176,19 +176,25 @@ def rewrite_dialogue(
                     ):
                         raise DialogueRewriteError("清書結果のセリフ形式が正しくありません")
                     text = item["text"].strip()
+                    # 20字超は全体を失敗させず、句読点で2吹き出しに割る
+                    chunks = [text]
                     if len(text) > MAX_DIALOGUE_LENGTH:
-                        raise DialogueRewriteError(
-                            "コマ{}のセリフが{}文字を超えています".format(
-                                panel_no, MAX_DIALOGUE_LENGTH
-                            )
+                        cut = max(text.rfind(mark, 0, MAX_DIALOGUE_LENGTH + 1)
+                                  for mark in "、。！？…")
+                        if cut >= 4:
+                            chunks = [text[:cut + 1], text[cut + 1:]]
+                        else:
+                            chunks = [text[:MAX_DIALOGUE_LENGTH],
+                                      text[MAX_DIALOGUE_LENGTH:]]
+                        chunks = [c for c in chunks if c.strip()]
+                    for chunk in chunks:
+                        validated.append(
+                            Dialogue(
+                                speaker=item.get("speaker", ""),
+                                text=chunk,
+                                bubble=item.get("bubble", "normal"),
+                            ).dict()
                         )
-                    validated.append(
-                        Dialogue(
-                            speaker=item.get("speaker", ""),
-                            text=text,
-                            bubble=item.get("bubble", "normal"),
-                        ).dict()
-                    )
                 panel["dialogue"] = validated
                 panel["dialogue_manual"] = False
                 page_context[local_no - 1]["final_dialogue"] = validated
@@ -198,16 +204,18 @@ def rewrite_dialogue(
         raise DialogueRewriteError("Qwen2.5-VL接続エラー: {}".format(error)) from error
     finally:
         if model_used:
-            response = requests.post(
-                ollama_url.rstrip("/") + "/api/generate",
-                json={
-                    "model": model,
-                    "prompt": "",
-                    "stream": False,
-                    "keep_alive": 0,
-                },
-                timeout=30,
-            )
-            response.raise_for_status()
+            try:
+                requests.post(
+                    ollama_url.rstrip("/") + "/api/generate",
+                    json={
+                        "model": model,
+                        "prompt": "",
+                        "stream": False,
+                        "keep_alive": 0,
+                    },
+                    timeout=30,
+                )
+            except Exception:
+                pass  # アンロード失敗で清書結果を失敗にしない
 
     return scenario, rewritten, skipped
