@@ -124,6 +124,10 @@ def rewrite_dialogue(
                     '{"dialogue":[{"speaker":"話者","text":"短いセリフ","bubble":"normal"}]}。'
                     "bubbleはnormal、shout、thought、whisper、monologueから選びます。"
                     "不要なセリフは空配列にできます。"
+                    "吹き出しは原則2つまでとし、読む順（右上から左下）に並べてください。"
+                    "叫び・小声・心の声はアクセントとして全体の2割以下に抑え、基本はnormalにしてください。"
+                    "話者は対象コマの登場人物の中から選び、絵にいない人物に喋らせないでください。"
+                    "感情の山場のコマでは、説明より短い一言か無言の間を優先してください。"
                     "\nページ全体: "
                     + json.dumps(page_context, ensure_ascii=False)
                     + "\n対象コマ: "
