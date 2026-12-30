@@ -41,7 +41,7 @@ def test_anime_face_detector_normalizes_yolo_boxes(monkeypatch, tmp_path):
     assert observed == {"source": image, "conf": 0.65, "verbose": False}
 
 
-def test_anime_face_detector_reports_missing_model(monkeypatch, tmp_path):
+def test_anime_face_detector_missing_model_falls_back_to_no_faces(monkeypatch, tmp_path):
     missing_model = tmp_path / "missing.pt"
     monkeypatch.setitem(
         sys.modules,
@@ -52,9 +52,6 @@ def test_anime_face_detector_reports_missing_model(monkeypatch, tmp_path):
     monkeypatch.setattr(lettering, "_ANIMEFACE_MODEL", None)
     monkeypatch.setattr(lettering, "_ANIMEFACE_MODEL_PATH", "")
 
-    try:
-        lettering.detect_face_boxes(Image.new("RGB", (10, 10)))
-    except RuntimeError as error:
-        assert str(missing_model) in str(error)
-    else:
-        raise AssertionError("Missing model file must fail explicitly")
+    # 顔検出モデルがなくてもレンダリングを止めず、顔なし配置に落とす
+    assert lettering.detect_face_boxes(Image.new("RGB", (10, 10))) == []
+
