@@ -79,6 +79,11 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
                     page_no, len(panels), MIN_PANELS_PER_PAGE, MAX_PANELS_PER_PAGE),
             })
 
+        # 場面タグ（導入/山場/間など）と設定の不整合
+        from .scene_tags import check_scene_tags
+        for warning in check_scene_tags([p for p in panels if isinstance(p, dict)]):
+            warnings.append({"page": page_no, **warning})
+
         page_dialogue_count = sum(len(_panel_dialogues(p)) for p in panels if isinstance(p, dict))
         if page_dialogue_count == 0:
             warnings.append({
