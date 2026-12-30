@@ -521,10 +521,16 @@ def generate_images_cli():
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--panel-no", type=int, action="append")
     parser.add_argument("--stage", choices=list(STAGES), default="final")
+    parser.add_argument("--reference-only", action="store_true",
+                        help="コマではなく設定画（参照画像）だけを生成する")
     args = parser.parse_args()
 
     with open(args.work_json, "r", encoding="utf-8") as handle:
         work = json.load(handle)
+    if args.reference_only:
+        result = generate_reference_images(work, args.output_dir, args.seed)
+        print(json.dumps(result, ensure_ascii=False))
+        return
     result = generate_panel_images(
         work,
         args.output_dir,
@@ -653,6 +659,66 @@ def build_reference_prompt(design: dict) -> str:
         "masterpiece, best quality, score_7, safe, no text",
     ]
     return ", ".join(part for part in parts if part)
+
+
+def generate_reference_images(
+    work: dict,
+    output_dir: Union[str, Path],
+    seed: int = 2026,
+    *,
+    torch_module=None,
+    pipeline_class=None,
+    environ=None,
+) -> dict:
+    """character_designsごとに設定画 reference-<名前>.png を生成する。
+
+    IP-Adapter参照の元画像。参照自体はIP-Adapterなしで生成する。
+    既存の設定画は上書きする（作り直し用途）。
+    """
+    if torch_module is None:
+        import torch as torch_module
+    if pipeline_class is None:
+        from diffusers import StableDiffusionXLPipeline as pipeline_class
+    environ = os.environ if environ is None else environ
+    scenario = (work or {}).get("scenario_json") or {}
+    designs = [
+        design for design in scenario.get("character_designs") or []
+        if isinstance(design, dict) and str(design.get("name", "")).strip()
+    ]
+    if not designs:
+        raise ValueError("character_designsがありません")
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_path = environ.get(
+        "MANGA_IMAGE_MODEL",
+        "/Users/an/workspace/ComfyUI/models/checkpoints/illustriousXL_v01.safetensors",
+    )
+    device, torch_dtype = _device_and_dtype(torch_module)
+    pipeline = load_image_pipeline(model_path, torch_dtype, pipeline_class)
+    pipeline.to(device)
+    if device == "cpu":
+        pipeline.enable_attention_slicing()
+    results = []
+    try:
+        for index, design in enumerate(designs):
+            name = str(design["name"]).strip()
+            generator = torch_module.Generator(device=device).manual_seed(
+                int(seed) + index * 101)
+            image = pipeline(
+                prompt=build_reference_prompt(design),
+                negative_prompt=NEGATIVE_PROMPT,
+                width=832,
+                height=1216,
+                num_inference_steps=35,
+                guidance_scale=7.0,
+                generator=generator,
+            ).images[0]
+            path = output_dir / "reference-{}.png".format(name)
+            image.save(path)
+            results.append({"name": name, "reference_image": str(path)})
+    finally:
+        del pipeline
+    return {"references": results}
 
 
 def _device_and_dtype(torch_module):
