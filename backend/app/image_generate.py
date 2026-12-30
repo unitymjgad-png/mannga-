@@ -153,6 +153,13 @@ def translate_work_for_images(
 ) -> dict:
     translated_work = json.loads(json.dumps(work, ensure_ascii=False))
     scenario = translated_work.get("scenario_json", {})
+    _pages = scenario.get("pages", [])
+    _panels = [p for page in _pages for p in page.get("panels", [])]
+    if (_panels and scenario.get("character_designs")
+            and all(str(p.get("image_description_en", "")).strip() for p in _panels)):
+        # 英訳済みなら再英訳しない。再生成のたびに言い回しが変わって
+        # 顔・服装がドリフトするのを防ぐ。
+        return translated_work
     pages = scenario.get("pages", [])
     if not pages or not pages[0].get("panels"):
         raise ValueError("画像生成用のコマがありません")
@@ -404,23 +411,22 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None) ->
             fixed_blocks = panel_prompt_blocks(panel, bible)["positive_blocks"]
         except Exception:
             fixed_blocks = []
+    # SDXLのCLIPは約77トークンで切れるため、人数・キャラ固定・場面描写を先頭に置き、
+    # 定型の品質指示は短く後段へ回す。
     parts = [
+        _character_count_phrase(panel),
+        *fixed_blocks,
+        description,
         "masterpiece, best quality, score_7, safe",
         style,
-        *fixed_blocks,
-        _character_count_phrase(panel),
-        "One single scene from one moment in the story.",
-        "Keep each character's hairstyle, hair color, eye color, outfit and accessories "
-        "exactly as described; the same character must look identical in every panel.",
-        "anatomically correct hands with five natural fingers, simple readable hand pose, "
-        "correct limb proportions, symmetrical detailed eyes, coherent gaze direction "
-        "toward the other character or the focus of the action",
-        "No text, lettering, captions, or speech bubbles in the image.",
+        "one single scene, same character appearance in every panel, "
+        "anatomically correct hands, five natural fingers, simple readable hand pose, "
+        "correct limb proportions, symmetrical detailed eyes, coherent gaze direction, "
+        "no text, no speech bubbles",
         COMPOSITION_NEGATIVE_SPACE.get(
             panel.get("composition"),
             "leave clear uncluttered negative space and use a simple background",
         ),
-        description,
     ]
     return ", ".join(value for value in parts if value)
 
@@ -547,6 +553,14 @@ def generate_panel_images(
         aspects = frame_aspects_for_pages(scenario.get("pages", []))
         for panel_number, panel in panels:
             prompt = build_panel_prompt(panel, stage, bible=bible)
+            negative_extra = ""
+            if bible:
+                try:
+                    from .consistency import panel_prompt_blocks
+                    negative_extra = ", ".join(
+                        panel_prompt_blocks(panel, bible)["negative_blocks"])
+                except Exception:
+                    negative_extra = ""
             frame_width, frame_height = aspects.get(panel_number, (0, 0))
             image_width, image_height = panel_image_size(frame_width, frame_height)
             if stage == "rough":
@@ -555,7 +569,8 @@ def generate_panel_images(
             generator = torch_module.Generator(device=device).manual_seed(panel_seed)
             output = pipeline(
                 prompt=prompt,
-                negative_prompt=(ROUGH_NEGATIVE_PROMPT if stage == "rough" else NEGATIVE_PROMPT),
+                negative_prompt=((ROUGH_NEGATIVE_PROMPT if stage == "rough" else NEGATIVE_PROMPT)
+                                 + (", " + negative_extra if negative_extra else "")),
                 height=image_height,
                 width=image_width,
                 num_inference_steps=8 if stage == "rough" else 35,
