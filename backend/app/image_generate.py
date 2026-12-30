@@ -14,7 +14,9 @@ NEGATIVE_PROMPT = (
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
     "gibberish text, fake text, pseudo text, alphabet, kanji, hiragana, katakana, "
     "logo, emblem, signboard text, book text, poster text, ui text, "
-    "extra people, extra animals, duplicate characters, bad hands, extra fingers, missing fingers, deformed hands, "
+    "extra people, extra animals, duplicate characters, tiled faces, repeated faces, "
+    "face pattern, crowd, many people, pattern background, "
+    "bad hands, extra fingers, missing fingers, deformed hands, "
     "fused fingers, too many fingers, bad anatomy, deformed limbs, extra limbs, missing limbs, "
     "poorly drawn face, asymmetrical eyes, cross-eyed, cropped head, out of frame, "
     "child, teenager, school uniform, young-looking, "
@@ -503,7 +505,30 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
             "leave clear uncluttered negative space and use a simple background",
         ),
     ]
-    return ", ".join(value for value in parts if value)
+    prompt = ", ".join(value for value in parts if value)
+    # CLIPの77トークン制限を超えると後半が切れ、人数指示と描写が競合して
+    # 顔タイル化などの崩壊が起きる。長すぎる場合は定型句を落として短縮する。
+    if len(prompt.split()) > 95:
+        short_parts = [
+            _character_count_phrase(panel),
+            *fixed_blocks,
+            description,
+            "monochrome manga ink, clean line art, screentone shading, one single scene, five natural fingers, no text"
+            if mode == "monochrome" else
+            "full color anime, one single scene, no text",
+        ]
+        prompt = ", ".join(value for value in short_parts if value)
+    if len(prompt.split()) > 120:
+        # 描写の2文目以降を落とす（キャラ固定は先頭ブロックで担保）
+        first_sentence = description.split(". ")[0]
+        prompt = ", ".join(value for value in [
+            _character_count_phrase(panel),
+            *fixed_blocks,
+            first_sentence,
+            "monochrome manga ink, clean line art, screentone shading, one single scene, five natural fingers, no text"
+            if mode == "monochrome" else "full color anime, one single scene, no text",
+        ] if value)
+    return prompt
 
 
 def ensure_must_keep(designs: list) -> list:
