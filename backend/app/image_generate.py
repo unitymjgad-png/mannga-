@@ -363,7 +363,7 @@ def translate_work_for_images(
                     "、".join(unresolved)
                 )
             )
-    scenario["character_designs"] = cast_designs
+    scenario["character_designs"] = ensure_must_keep(cast_designs)
     if (
         not isinstance(panel_descriptions, list)
         or len(panel_descriptions) != len(all_panels)
@@ -447,6 +447,23 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None) ->
         ),
     ]
     return ", ".join(value for value in parts if value)
+
+
+def ensure_must_keep(designs: list) -> list:
+    """must_keepが空のキャラ設計に、design冒頭から固定要素を補う。
+
+    空のままだと固定ブロックが弱く、髪型・服装がコマごとに変わる。
+    """
+    result = []
+    for design in designs or []:
+        if not isinstance(design, dict):
+            continue
+        item = dict(design)
+        if not str(item.get("must_keep", "")).strip():
+            clauses = [c.strip() for c in str(item.get("design", "")).split(",") if c.strip()]
+            item["must_keep"] = ", ".join(clauses[:3])
+        result.append(item)
+    return result
 
 
 def previous_stage_image(output_dir, panel_number: int, stage: str):
