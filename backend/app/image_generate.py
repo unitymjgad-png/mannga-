@@ -230,7 +230,12 @@ def translate_work_for_images(
             if character not in cast_names:
                 cast_names.append(character)
 
-    fixed_designs = scenario.get("character_designs") or []
+    # provisional（設定画生成用にキャラ案から補完した仮設計）は固定扱いしない。
+    # 英訳結果で正式な設計に置き換える。
+    fixed_designs = [
+        design for design in (scenario.get("character_designs") or [])
+        if isinstance(design, dict) and not design.get("provisional")
+    ]
     source = {
         "cast_names": cast_names,
         "character_sheet": character_sheet,
