@@ -16,6 +16,11 @@ NEGATIVE_PROMPT = (
     "collage, tiled image, repeated subjects, duplicate, character sheet, model sheet, "
     "turnaround, character lineup, multiple poses, same character twice"
 )
+ROUGH_NEGATIVE_PROMPT = (
+    "text, letters, numbers, watermark, signature, caption, speech bubble, "
+    "extra people, duplicate characters, extra fingers, deformed hands, "
+    "comic page, panel borders, multiple panels, collage, tiled image"
+)
 
 CAMERA_COMPOSITIONS = {
     "wide_shot": "wide establishing shot",
@@ -327,13 +332,21 @@ def translate_work_for_images(
     return translated_work
 
 
-def build_panel_prompt(panel: dict) -> str:
+def build_panel_prompt(panel: dict, stage: str = "final") -> str:
     description = panel.get("image_description_en")
     if not description:
         raise ValueError("画像生成前にコマ描写を英訳してください")
+    if stage not in {"rough", "final"}:
+        raise ValueError("画像生成段階はroughまたはfinalにしてください")
+    style = (
+        "loose monochrome manga pencil rough, simple shapes, visible light construction lines, "
+        "clear silhouette and readable gesture, minimal background detail"
+        if stage == "rough"
+        else "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading"
+    )
     parts = [
         "masterpiece, best quality, score_7, safe",
-        "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading",
+        style,
         "One single scene from one moment in the story.",
         "Keep each character's hairstyle, hair color, eye color, outfit and accessories "
         "exactly as described; the same character must look identical in every panel.",
@@ -353,102 +366,151 @@ def generate_images_cli():
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--panel-no", type=int, action="append")
+    parser.add_argument("--stage", choices=["rough", "final"], default="final")
     args = parser.parse_args()
-
-    import torch
-    from diffusers import StableDiffusionXLPipeline
 
     with open(args.work_json, "r", encoding="utf-8") as handle:
         work = json.load(handle)
+    result = generate_panel_images(
+        work,
+        args.output_dir,
+        args.seed,
+        args.panel_no,
+        stage=args.stage,
+    )
+    print(json.dumps(result, ensure_ascii=False))
 
-    work = translate_work_for_images(work)
-    scenario = work["scenario_json"]
+
+def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", lora_weight=0.0):
+    """Load a local SDXL checkpoint or Diffusers repository, then optional LoRA."""
+    try:
+        lora_weight = float(lora_weight)
+    except (TypeError, ValueError) as error:
+        raise ValueError("MANGA_LORA_WEIGHTは数値で指定してください") from error
+    if not 0.0 <= lora_weight <= 1.0:
+        raise ValueError("MANGA_LORA_WEIGHTは0から1の範囲で指定してください")
+    if lora_weight > 0 and not lora_path:
+        raise ValueError("LoRAを有効にする場合はMANGA_LORA_PATHを指定してください")
+
+    model_path = str(model_path or "").strip()
+    if not model_path:
+        raise ValueError("MANGA_IMAGE_MODELが空です")
+    model_path_obj = Path(model_path).expanduser()
+    if model_path_obj.is_file():
+        if model_path_obj.suffix.lower() not in {".safetensors", ".ckpt"}:
+            raise ValueError("画像モデルのチェックポイントは.safetensorsまたは.ckptにしてください")
+        pipeline = pipeline_class.from_single_file(
+            str(model_path_obj), torch_dtype=torch_dtype
+        )
+    elif model_path_obj.is_dir() or not model_path.startswith("/"):
+        pipeline = pipeline_class.from_pretrained(
+            model_path,
+            torch_dtype=torch_dtype,
+            use_safetensors=True,
+        )
+    else:
+        raise FileNotFoundError("画像モデルが見つかりません: {}".format(model_path))
+
+    if lora_weight > 0:
+        pipeline.load_lora_weights(lora_path, adapter_name="yumi")
+        pipeline.set_adapters(["yumi"], adapter_weights=[lora_weight])
+    return pipeline
+
+
+def _device_and_dtype(torch_module):
+    if getattr(torch_module, "cuda", None) and torch_module.cuda.is_available():
+        return "cuda", torch_module.float16
+    mps = getattr(getattr(torch_module, "backends", None), "mps", None)
+    if mps and mps.is_available():
+        dtype = getattr(torch_module, "float16", torch_module.bfloat16)
+        return "mps", dtype
+    return "cpu", torch_module.float32
+
+
+def generate_panel_images(
+    work: dict,
+    output_dir: Union[str, Path],
+    seed: int = 2026,
+    panel_no: Optional[Union[int, List[int]]] = None,
+    *,
+    torch_module=None,
+    pipeline_class=None,
+    translator=None,
+    environ=None,
+    stage: str = "final",
+) -> dict:
+    """Translate, generate selected panels, save PNGs, and return CLI result JSON."""
+    if torch_module is None:
+        import torch as torch_module
+    if pipeline_class is None:
+        from diffusers import StableDiffusionXLPipeline as pipeline_class
+    if translator is None:
+        translator = translate_work_for_images
+    environ = os.environ if environ is None else environ
+    if stage not in {"rough", "final"}:
+        raise ValueError("画像生成段階はroughまたはfinalにしてください")
+
+    translated_work = translator(work)
+    scenario = translated_work["scenario_json"]
     all_panels = [panel for page in scenario["pages"] for panel in page.get("panels", [])]
-    panels = select_panels(all_panels, args.panel_no)
-
-    output_dir = Path(args.output_dir)
+    panels = select_panels(all_panels, panel_no)
+    output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    model_path = os.getenv(
+    model_path = environ.get(
         "MANGA_IMAGE_MODEL",
         "/Users/an/workspace/ComfyUI/models/checkpoints/illustriousXL_v01.safetensors",
     )
-    lora_path = os.getenv("MANGA_LORA_PATH", "")
-    lora_weight = float(os.getenv("MANGA_LORA_WEIGHT", "0"))
-    if not 0.0 <= lora_weight <= 1.0:
-        raise ValueError("MANGA_LORA_WEIGHTは0から1の範囲で指定してください")
-
-    results = []
+    lora_path = environ.get("MANGA_LORA_PATH", "")
+    lora_weight = environ.get("MANGA_LORA_WEIGHT", "0")
+    device, torch_dtype = _device_and_dtype(torch_module)
     pipeline = None
-    generator = None
-    output = None
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
-    torch_dtype = torch.bfloat16 if device == "mps" else torch.float32
-
+    results = []
     try:
-        model_path_obj = Path(model_path)
-        if model_path_obj.is_file() and model_path_obj.suffix.lower() in {".safetensors", ".ckpt"}:
-            pipeline = StableDiffusionXLPipeline.from_single_file(
-                str(model_path_obj),
-                torch_dtype=torch_dtype,
-            )
-        else:
-            pipeline = StableDiffusionXLPipeline.from_pretrained(
-                model_path,
-                torch_dtype=torch_dtype,
-                use_safetensors=True,
-            )
-        if lora_weight > 0:
-            if not lora_path:
-                raise ValueError("LoRAを有効にする場合はMANGA_LORA_PATHを指定してください")
-            pipeline.load_lora_weights(lora_path, adapter_name="yumi")
-            pipeline.set_adapters(["yumi"], adapter_weights=[lora_weight])
+        pipeline = load_image_pipeline(
+            model_path, torch_dtype, pipeline_class, lora_path, lora_weight
+        )
         pipeline.to(device)
         if device == "cpu":
             pipeline.enable_attention_slicing()
 
-        for panel_no, panel in panels:
-            prompt = build_panel_prompt(panel)
-            seed = args.seed + panel_no - 1
-            generator = torch.Generator(device=device).manual_seed(seed)
+        for panel_number, panel in panels:
+            prompt = build_panel_prompt(panel, stage)
+            panel_seed = int(seed) + panel_number - 1
+            generator = torch_module.Generator(device=device).manual_seed(panel_seed)
             output = pipeline(
                 prompt=prompt,
-                negative_prompt=NEGATIVE_PROMPT,
+                negative_prompt=(ROUGH_NEGATIVE_PROMPT if stage == "rough" else NEGATIVE_PROMPT),
                 height=512,
                 width=512,
-                num_inference_steps=35,
+                num_inference_steps=8 if stage == "rough" else 35,
                 guidance_scale=4.5,
                 generator=generator,
             )
-            image_path = output_dir / "panel-{}.png".format(panel_no)
+            suffix = "-rough" if stage == "rough" else ""
+            image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
             output.images[0].save(image_path)
-            results.append(
-                {
-                    "panel_no": panel_no,
-                    "prompt": prompt,
-                    "seed": seed,
-                    "image_path": str(image_path),
-                }
-            )
+            results.append({
+                "panel_no": panel_number,
+                "prompt": prompt,
+                "seed": panel_seed,
+                "image_path": str(image_path),
+            })
+        return {
+            "panels": results,
+            "character_designs": scenario.get("character_designs", []),
+            "stage": stage,
+        }
     finally:
         import gc
-
         output = None
         generator = None
         pipeline = None
         gc.collect()
-        if torch.backends.mps.is_available():
-            torch.mps.empty_cache()
-
-    print(
-        json.dumps(
-            {
-                "panels": results,
-                "character_designs": scenario.get("character_designs", []),
-            },
-            ensure_ascii=False,
-        )
-    )
+        if device == "mps":
+            mps_backend = getattr(torch_module, "mps", None)
+            if mps_backend and hasattr(mps_backend, "empty_cache"):
+                mps_backend.empty_cache()
 
 
 if __name__ == "__main__":
