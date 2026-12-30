@@ -80,7 +80,7 @@ ROUGH_NEGATIVE_PROMPT = (
 CAMERA_COMPOSITIONS = {
     # 極端な構図指定は人物不在・巨大な目・群衆化を招くため、
     # 人物がはっきり写る中景寄りに弱める（実機目視で確認）。
-    "wide_shot": "medium wide shot, characters clearly visible in the foreground",
+    "wide_shot": "medium wide shot, characters clearly visible large in the foreground, upper bodies and faces visible",
     "medium_shot": "medium shot, upper body",
     # 顔だけに寄ると目の巨大クローズアップになる（実機目視）。
     # 頭と肩まで入るバストアップに固定し、顔の占有率を抑える。
@@ -123,13 +123,22 @@ GLOBAL_COMPOSITION_NEGATIVE = (
     "ghosting, double exposure, duplicated face, afterimage"
 )
 
+# 人物コマで背景だけになる崩れ（実機: wide_shotが無人の部屋になった）。
+# 風景コマ（characters空）には付けない。
+NO_PEOPLE_NEGATIVE = (
+    "empty room, no people, scenery only, interior only, tiny distant figure"
+)
+
 
 def composition_negative(panel: dict) -> str:
     composition = str(panel.get("composition", ""))
     specific = COMPOSITION_NEGATIVE.get(composition, "")
     if composition in {"detail", "object_closeup"}:
         return specific
-    return ", ".join(v for v in (GLOBAL_COMPOSITION_NEGATIVE, specific) if v)
+    parts = [GLOBAL_COMPOSITION_NEGATIVE, specific]
+    if panel.get("characters"):
+        parts.append(NO_PEOPLE_NEGATIVE)
+    return ", ".join(v for v in parts if v)
 
 def _import_sibling(name):
     """相対import。CLIとして直接実行された場合は同フォルダから読み込む。
