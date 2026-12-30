@@ -82,7 +82,9 @@ CAMERA_COMPOSITIONS = {
     # 人物がはっきり写る中景寄りに弱める（実機目視で確認）。
     "wide_shot": "medium wide shot, characters clearly visible in the foreground",
     "medium_shot": "medium shot, upper body",
-    "close_up_eyes": "face close-up portrait, both eyes visible, full face in frame",
+    # 顔だけに寄ると目の巨大クローズアップになる（実機目視）。
+    # 頭と肩まで入るバストアップに固定し、顔の占有率を抑える。
+    "close_up_eyes": "bust portrait, head and shoulders, both eyes visible, full face in frame, face occupies less than half of the frame",
     "low_angle": "slight low angle, medium shot, upper body",
     "high_angle": "slight high angle, medium shot, upper body",
     "action_blur": "medium shot, gentle motion, characters in focus",
@@ -102,6 +104,19 @@ COMPOSITION_NEGATIVE_SPACE = {
     "dutch_angle": "reserve a simple uncluttered corner away from the tilted subject",
     "detail": "keep the detail unobstructed and leave a clean margin beside it",
 }
+
+# 構図ごとの追加ネガティブ。寄りのコマで起きやすい崩れを名指しで止める。
+COMPOSITION_NEGATIVE = {
+    "close_up_eyes": (
+        "extreme close-up, macro shot, single eye, one eye only, giant eye, "
+        "eyes filling the frame, face filling the whole frame, cropped forehead, cropped chin"
+    ),
+    "detail": "extreme close-up, macro shot, single eye, giant eye",
+}
+
+
+def composition_negative(panel: dict) -> str:
+    return COMPOSITION_NEGATIVE.get(str(panel.get("composition", "")), "")
 
 def _import_sibling(name):
     """相対import。CLIとして直接実行された場合は同フォルダから読み込む。
@@ -906,6 +921,9 @@ def generate_panel_images(
             generator = torch_module.Generator(device=device).manual_seed(panel_seed)
             negative = ((ROUGH_NEGATIVE_PROMPT if stage in {"rough", "draft"} else NEGATIVE_PROMPT)
                         + (", " + negative_extra if negative_extra else ""))
+            comp_negative = composition_negative(panel)
+            if comp_negative:
+                negative += ", " + comp_negative
             if mode == "monochrome" and MONOCHROME_NEGATIVE not in negative:
                 negative += ", " + MONOCHROME_NEGATIVE
             prev_image = previous_stage_image(output_dir, panel_number, stage)
