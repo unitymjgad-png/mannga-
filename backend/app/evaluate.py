@@ -32,6 +32,9 @@ SCORE_RUBRIC = (
     "吹き出しが顔に重なっている場合は、吹き出しの被りを49以下にする。"
     "話のつながりは、セリフと絵だけであらすじの出来事・動機・結末が伝わるかで判断し、"
     "セリフが全くないページは話のつながりを69以下にする。"
+    "手の指が6本以上・融合・関節の向きが逆の場合は、手・体の崩れを49以下にする。"
+    "読み順は、吹き出しの並びと人物の視線が右上から左下へ自然に流れるかで判断し、"
+    "しっぽが別の人物を指している場合は読み順を69以下にする。"
 )
 DEFAULT_THRESHOLDS = {
     "顔の一貫性": 70,
@@ -51,7 +54,7 @@ def failed_keys(scores: dict, thresholds: dict = None) -> list:
 # 不合格項目ごとの修正方法。全部作り直さず、悪い部分だけ直す
 REPAIR_ACTIONS = {
     "顔の一貫性": "regenerate_panels",   # 該当コマの画像再生成
-    "手・体の崩れ": "regenerate_panels",
+    "手・体の崩れ": "inpaint_hands",   # 手だけ部分修正（未対応環境では再生成に落とす）
     "吹き出しの被り": "reletter",        # 吹き出し配置だけ直す
     "読み順": "relayout",                # コマ割りだけ直す
     "話のつながり": "propose_only",      # 自動で書き換えず提案ログのみ
@@ -61,7 +64,7 @@ REPAIR_ACTIONS = {
 def repair_actions(scores: dict, thresholds: dict = None) -> list:
     """不合格項目を修正方法に振り分ける。優先順位順に返す。"""
     failed = failed_keys(scores, thresholds)
-    order = ["regenerate_panels", "reletter", "relayout", "propose_only"]
+    order = ["inpaint_hands", "regenerate_panels", "reletter", "relayout", "propose_only"]
     actions = []
     for action in order:
         keys = [key for key in failed if REPAIR_ACTIONS.get(key) == action]
