@@ -239,9 +239,9 @@ def test_build_panel_prompt():
     assert "Japanese manga ink style" in prompt
     assert "cat notices a wallet" in prompt
     assert "white and gray tabby cat" in prompt
-    assert "One single scene from one moment" in prompt
+    assert "one single scene" in prompt
     assert "negative space in the upper corner" in prompt
-    assert "No text, lettering, captions, or speech bubbles" in prompt
+    assert "no text, no speech bubbles" in prompt
     assert "panel size" not in prompt
 
 
