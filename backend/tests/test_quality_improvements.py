@@ -182,3 +182,82 @@ def test_extreme_compositions_are_softened_to_character_shots():
     }
     prompt = build_panel_prompt(panel)
     assert "head and shoulders" in prompt
+
+
+def test_audit_no_face_flags_faceless_character_panel():
+    from backend.app.lettering import audit_no_face
+
+    assert audit_no_face([], 1, "medium_shot")[0]["code"] == "no_face"
+    assert audit_no_face([(0, 0, 10, 10)], 1, "medium_shot") == []
+    assert audit_no_face([], 0, "medium_shot") == []
+    assert audit_no_face([], 1, "scenery") == []
+
+
+def test_no_face_audit_caps_face_score_and_regenerates():
+    from backend.app.evaluate import merge_geometry_audits
+
+    result = {
+        "scores": {"顔の一貫性": 90, "手・体の崩れ": 90,
+                   "吹き出しの被り": 90, "読み順": 95, "話のつながり": 80},
+        "failed_panels": [], "detail": "",
+    }
+    merged = merge_geometry_audits(result, [
+        {"panel_no": 2, "code": "no_face", "message": "顔なし"},
+    ])
+    assert merged["scores"]["顔の一貫性"] == 59
+    assert merged["failed_panels"] == [2]
+    assert any(a["action"] == "regenerate_panels"
+               for a in merged["repair_actions"])
+
+
+def test_dedupe_dialogues_removes_repeats_across_panels():
+    from backend.app.lettering import dedupe_dialogues
+
+    seen = set()
+    first = dedupe_dialogues(
+        [{"speaker": "A", "text": "久しぶり"}, {"speaker": "B", "text": "うん"}],
+        seen,
+    )
+    second = dedupe_dialogues(
+        [{"speaker": "A", "text": "久しぶり"}, {"speaker": "A", "text": "元気？"}],
+        seen,
+    )
+    assert len(first) == 2
+    assert [item["text"] for item in second] == ["元気？"]
+    # 手動配置は意図的な繰り返しとして残す
+    manual = dedupe_dialogues(
+        [{"speaker": "A", "text": "久しぶり", "x": 0.5, "y": 0.5}], seen)
+    assert len(manual) == 1
+
+
+def test_tail_length_limit_pulls_bubble_toward_speaker():
+    frame = (0, 0, 1000, 600)
+    face = (850, 450, 950, 550)
+    pos = choose_dialogue_position(
+        frame, 120, 200, [face], (), False,
+        reading_index=0, reading_count=1, speaker_face=face,
+    )
+    center = (pos[0] + 60, pos[1] + 100)
+    distance = ((center[0] - 900) ** 2 + (center[1] - 500) ** 2) ** 0.5
+    assert distance <= 0.4 * (1000 ** 2 + 600 ** 2) ** 0.5
+
+
+def test_reshape_frames_gives_long_dialogue_full_width_row():
+    frames = layout.TEMPLATES["dynamic-5"]
+    panels = [{"dialogue": [{"text": "あ" * 70}]}] + [
+        {"dialogue": [{"text": "うん"}]} for _ in range(4)
+    ]
+    reshaped = layout.reshape_frames(frames, panels)
+    assert len(reshaped) == 5
+    page_width = max(f.x + f.width for f in frames) - min(f.x for f in frames)
+    assert reshaped[0].width >= page_width - 24
+    # 読み順: yは単調非減少、総高さはページ内
+    assert all(reshaped[i].y <= reshaped[i + 1].y for i in range(4))
+    assert max(f.y + f.height for f in reshaped) <= max(
+        f.y + f.height for f in frames) + 1
+
+
+def test_reshape_frames_unchanged_without_long_dialogue():
+    frames = layout.TEMPLATES["dynamic-5"]
+    panels = [{"dialogue": [{"text": "うん"}]} for _ in range(5)]
+    assert layout.reshape_frames(frames, panels) == list(frames)
