@@ -10,6 +10,7 @@ import requests
 
 NEGATIVE_PROMPT = (
     "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, "
+    "colorful, saturated colors, rainbow, neon, "
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
     "extra people, extra animals, duplicate characters, bad hands, extra fingers, missing fingers, deformed hands, "
     "fused fingers, too many fingers, bad anatomy, deformed limbs, extra limbs, missing limbs, "
