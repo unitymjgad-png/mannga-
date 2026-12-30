@@ -410,3 +410,15 @@ def test_score_candidate_contrast_image_not_flat():
     draw.rectangle([40, 40, 120, 200], fill="black")
     result = score_candidate_image(image, expected_count=0)
     assert "flat_tone" not in result["warnings"]
+
+
+def test_hair_tone_penalty_light_vs_dark():
+    from PIL import Image
+    from backend.app.image_generate import hair_tone_penalty
+    boxes = [(100, 100, 200, 220)]
+    light = Image.new("RGB", (400, 400), (220, 220, 220))
+    dark = Image.new("RGB", (400, 400), (30, 30, 30))
+    prompt = "(light-toned long hair:1.25)"
+    assert hair_tone_penalty(light, boxes, prompt)[0] < hair_tone_penalty(dark, boxes, prompt)[0]
+    assert hair_tone_penalty(dark, boxes, "(dark-toned medium hair:1.25)")[0] < 15
+    assert hair_tone_penalty(dark, boxes, "")[0] == 0
