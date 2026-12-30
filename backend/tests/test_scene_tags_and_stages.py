@@ -40,3 +40,12 @@ def test_previous_stage_image(tmp_path):
     (tmp_path / "panel-1-rough.png").write_bytes(b"x")
     assert previous_stage_image(tmp_path, 1, "draft") is not None
     assert previous_stage_image(tmp_path, 2, "draft") is None
+
+
+def test_ensure_must_keep_fills_from_design():
+    from backend.app.image_generate import ensure_must_keep
+    designs = [{"name": "葵", "design": "long black hair, blue eyes, white shirt, smile"}]
+    result = ensure_must_keep(designs)
+    assert result[0]["must_keep"] == "long black hair, blue eyes, white shirt"
+    kept = ensure_must_keep([{"name": "葵", "design": "x", "must_keep": "fixed"}])
+    assert kept[0]["must_keep"] == "fixed"
