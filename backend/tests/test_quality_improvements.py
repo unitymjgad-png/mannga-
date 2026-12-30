@@ -168,3 +168,17 @@ def test_strip_design_parentheticals_removes_legacy_design_injection():
     assert stripped == "Kenta meets Misaki at the station."
     # 短い括弧は残す
     assert strip_design_parentheticals("She smiles (softly).") == "She smiles (softly)."
+
+
+def test_extreme_compositions_are_softened_to_character_shots():
+    from backend.app.image_generate import CAMERA_COMPOSITIONS, build_panel_prompt
+
+    assert "both eyes visible" in CAMERA_COMPOSITIONS["close_up_eyes"]
+    assert "characters clearly visible" in CAMERA_COMPOSITIONS["wide_shot"]
+    panel = {
+        "characters": ["春樹"],
+        "composition": "close_up_eyes",
+        "image_description_en": "Haruki looks up at the cafe entrance.",
+    }
+    prompt = build_panel_prompt(panel)
+    assert "face close-up portrait" in prompt
