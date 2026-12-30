@@ -181,4 +181,4 @@ def test_extreme_compositions_are_softened_to_character_shots():
         "image_description_en": "Haruki looks up at the cafe entrance.",
     }
     prompt = build_panel_prompt(panel)
-    assert "face close-up portrait" in prompt
+    assert "head and shoulders" in prompt
