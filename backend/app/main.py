@@ -41,6 +41,7 @@ from .evaluate import evaluate_page, panels_to_regenerate
 from .dataset import export_adaption_csv
 from .quality import check_scenario_quality, quality_score
 from .director import director_plan
+from .integrations import check_image_backend, check_ollama
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -150,6 +151,28 @@ def health():
 @app.get("/api/settings")
 def get_settings():
     return RUNTIME_SETTINGS.dict()
+
+
+@app.get("/api/integrations/status")
+def integration_status():
+    """Report configured local model availability without loading model weights."""
+    ollama = check_ollama(
+        RUNTIME_SETTINGS.ollama_url,
+        [RUNTIME_SETTINGS.llm_model, RUNTIME_SETTINGS.vlm_model],
+    )
+    image = check_image_backend(
+        RUNTIME_SETTINGS.image_model,
+        os.getenv("MANGA_LORA_PATH", ""),
+        os.getenv("MANGA_LORA_WEIGHT", "0"),
+    )
+    return {
+        "ollama": ollama,
+        "image_generation": image,
+        "configured_models": {
+            "llm": RUNTIME_SETTINGS.llm_model,
+            "vlm": RUNTIME_SETTINGS.vlm_model,
+        },
+    }
 
 
 @app.put("/api/settings")
@@ -332,12 +355,14 @@ def get_director_plan(synopsis: str = "", page_count: int = 1):
 
 
 @app.post("/api/works/{work_id}/images/generate")
-def generate_panel_images(work_id: str, seed: int = 2026):
+def generate_panel_images(work_id: str, seed: int = 2026, stage: str = "final"):
+    if stage not in {"rough", "final"}:
+        raise HTTPException(status_code=422, detail="stageはroughまたはfinalにしてください")
     work = database.get_work(work_id)
     if not work or not work.get("scenario_json"):
         raise HTTPException(status_code=404, detail="Work or scenario not found")
     job = database.create_job(work_id, "image")
-    _queue_panel_image_generation(work, job, seed)
+    _queue_panel_image_generation(work, job, seed, stage=stage)
     return {"work": work, "job": job}
 
 
@@ -407,6 +432,7 @@ def _queue_panel_image_generation(
     job: dict,
     seed: int,
     panel_no: Optional[int] = None,
+    stage: str = "final",
 ) -> None:
     work_id = work["id"]
     script_path = Path(__file__).with_name("image_generate.py")
@@ -434,6 +460,8 @@ def _queue_panel_image_generation(
                 str(output_dir),
                 "--seed",
                 str(seed),
+                "--stage",
+                stage,
             ]
             if panel_no is not None:
                 command.extend(["--panel-no", str(panel_no)])
@@ -472,14 +500,15 @@ def _queue_panel_image_generation(
             character_designs = generation_result.get("character_designs", [])
             if character_designs:
                 scenario["character_designs"] = character_designs
-            scenario, _, _ = rewrite_dialogue(
-                scenario,
-                list(database.list_panels(work_id)),
-                OLLAMA_URL,
-                os.getenv("VLM_MODEL", "qwen2.5vl:7b"),
-                [panel["panel_no"] for panel in generated],
-            )
-            database.update_work_scenario(work_id, scenario)
+            if stage == "final":
+                scenario, _, _ = rewrite_dialogue(
+                    scenario,
+                    list(database.list_panels(work_id)),
+                    OLLAMA_URL,
+                    os.getenv("VLM_MODEL", "qwen2.5vl:7b"),
+                    [panel["panel_no"] for panel in generated],
+                )
+                database.update_work_scenario(work_id, scenario)
             database.update_job(job["id"], "running", 95)
             page_numbers = (
                 range(1, len(scenario["pages"]) + 1)
