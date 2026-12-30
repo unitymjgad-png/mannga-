@@ -30,3 +30,13 @@ def test_scene_tag_spec_and_warnings():
     assert "climax_not_large" in codes
     assert "scene_tag_dialogue_over" in codes
     assert "too_many_silent_beats" in codes
+
+
+def test_previous_stage_image(tmp_path):
+    from backend.app.image_generate import STAGE_CONFIG, previous_stage_image
+    assert STAGE_CONFIG["draft"]["strength"] == 0.65
+    assert previous_stage_image(tmp_path, 1, "rough") is None
+    assert previous_stage_image(tmp_path, 1, "draft") is None
+    (tmp_path / "panel-1-rough.png").write_bytes(b"x")
+    assert previous_stage_image(tmp_path, 1, "draft") is not None
+    assert previous_stage_image(tmp_path, 2, "draft") is None
