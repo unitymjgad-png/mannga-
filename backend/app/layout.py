@@ -582,14 +582,25 @@ def render_generated_page(
 
         draw = ImageDraw.Draw(image)
         seen_dialogue = set()
+        prev_bubble_center = None
         for panel, frame, face_boxes in dialogue_tasks:
+            # 輝度判定用に吹き出しを描く前のコマ画像を切り取る
+            panel_background = image.crop(
+                (frame.x, frame.y, frame.x + frame.width, frame.y + frame.height)
+            ).convert("RGB")
             occupied = draw_dialogue(
                 draw,
                 (frame.x, frame.y, frame.width, frame.height),
                 dedupe_dialogues(panel.get("dialogue", []), seen_dialogue),
                 face_boxes,
                 panel.get("characters", []),
+                panel_background=panel_background,
+                prev_bubble_center=prev_bubble_center,
             )
+            if occupied:
+                last = occupied[-1]
+                prev_bubble_center = ((last[0] + last[2]) // 2,
+                                      (last[1] + last[3]) // 2)
             draw_sfx(
                 draw,
                 (frame.x, frame.y, frame.width, frame.height),
