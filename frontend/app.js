@@ -620,6 +620,10 @@ function renderScenarioEditor(scenarioData) {
     appendSelectField(card, "ページ演出", panel.effect || "none", ["none", "breakout", "bleed"], value => {
       panel.effect = value;
     });
+    if (!["none", "scene_change", "time_skip", "flashback"].includes(panel.transition)) panel.transition = "none";
+    appendSelectField(card, "場面転換", panel.transition || "none", ["none", "scene_change", "time_skip", "flashback"], value => {
+      panel.transition = value;
+    });
 
     const dialogueHeading = document.createElement("h4");
     dialogueHeading.textContent = "確定セリフ";
