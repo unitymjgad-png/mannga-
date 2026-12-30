@@ -544,6 +544,15 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
             fixed_blocks = _import_sibling("consistency").panel_prompt_blocks(panel, bible)["positive_blocks"]
         except Exception:
             fixed_blocks = []
+    if mode == "monochrome":
+        # 髪色タグはコマごとに明暗が揺れる。固定ブロックと描写の両方を
+        # 明度指定へ変換し、単独コマと複数コマの髪トーンを揃える。
+        try:
+            tone = _import_sibling("consistency").monochrome_tone_text
+            fixed_blocks = [tone(block) for block in fixed_blocks]
+            description = tone(description)
+        except Exception:
+            pass
     # SDXLのCLIPは約77トークンで切れるため、人数・キャラ固定・場面描写を先頭に置き、
     # 定型の品質指示は短く後段へ回す。
     try:
@@ -807,6 +816,13 @@ def build_reference_prompt(design: dict) -> str:
     """設定画（参照画像）生成用プロンプト。全身・正面・無地背景で固定要素を写す。"""
     body = str(design.get("design", "") or "").strip()
     must_keep = str(design.get("must_keep", "") or "").strip()
+    # 設定画もモノクロ生成のため、コマ側と同じ明度変換を通す。
+    # 変換しないと参照画像の髪トーンとコマの髪トーンがずれる。
+    try:
+        tone = _import_sibling("consistency").monochrome_tone_text
+        body, must_keep = tone(body), tone(must_keep)
+    except Exception:
+        pass
     parts = [
         "exactly one character, solo, adult",
         must_keep,
