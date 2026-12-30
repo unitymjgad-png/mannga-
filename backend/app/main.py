@@ -386,6 +386,58 @@ def work_audit(work_id: str):
     return audit_scenario(work["scenario_json"])
 
 
+@app.post("/api/works/{work_id}/reference-images/generate")
+def generate_reference_images(work_id: str, seed: int = 2026):
+    """設定画（IP-Adapter参照画像）をキャラごとに生成するジョブ。"""
+    work = database.get_work(work_id)
+    if not work or not work.get("scenario_json"):
+        raise HTTPException(status_code=404, detail="Work or scenario not found")
+    designs = work["scenario_json"].get("character_designs") or []
+    if not designs:
+        raise HTTPException(status_code=422, detail="character_designsがありません")
+    job = database.create_job(work_id, "reference")
+
+    def run_generation():
+        database.update_job(job["id"], "running", 10)
+        script_path = Path(__file__).with_name("image_generate.py")
+        python_path = Path(os.getenv("MANGA_IMAGE_PYTHON", sys.executable))
+        output_dir = OUTPUT_DIR / "works" / work_id
+        output_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", encoding="utf-8", delete=False
+        ) as work_file:
+            json.dump(work, work_file, ensure_ascii=False)
+            work_path = work_file.name
+        try:
+            completed = subprocess.run(
+                [str(python_path), str(script_path), "--work-json", work_path,
+                 "--output-dir", str(output_dir), "--seed", str(seed),
+                 "--reference-only"],
+                capture_output=True, text=True, timeout=1800,
+            )
+            if completed.returncode != 0:
+                database.update_job(
+                    job["id"], "failed", 100,
+                    (completed.stderr or completed.stdout)[-500:])
+                return
+            result = json.loads(completed.stdout.strip().splitlines()[-1])
+            references = {
+                item["name"]: item["reference_image"]
+                for item in result.get("references", [])
+            }
+            scenario = work["scenario_json"]
+            for design in scenario.get("character_designs") or []:
+                if design.get("name") in references:
+                    design["reference_image"] = references[design["name"]]
+            database.update_work_scenario(work_id, scenario)
+            database.update_job(job["id"], "done", 100)
+        except Exception as error:  # ジョブ失敗として記録し、アプリは止めない
+            database.update_job(job["id"], "failed", 100, str(error)[-500:])
+
+    job_queue.submit(run_generation)
+    return {"work": work, "job": job}
+
+
 @app.get("/api/director/plan")
 def get_director_plan(synopsis: str = "", page_count: int = 1):
     """上位漫画AI: ページ配分・見せ場・めくりフックの構成計画を返す。"""
