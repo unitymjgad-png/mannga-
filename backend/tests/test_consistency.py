@@ -84,3 +84,29 @@ def test_shot_variety_warns_on_long_run():
     assert warnings
     varied = [{"shot": s} for s in ("wide", "medium", "close_up", "splash")]
     assert shot_variety_warnings({"pages": [{"panels": varied}]}) == []
+
+
+def test_character_block_compresses_long_design_to_short_tags():
+    from backend.app.consistency import compress_design_tags
+
+    design = {
+        "name": "美咲",
+        "name_en": "Misaki",
+        "design": (
+            "a gentle woman in her late twenties with a warm smile, "
+            "long straight black hair, brown eyes, beige knit sweater, "
+            "long skirt, small silver earrings, kind and calm personality, "
+            "soft spoken voice, loves reading books in quiet cafes"
+        ),
+        "must_keep": "long straight black hair, beige knit sweater",
+        "must_avoid": "short hair",
+    }
+    block = build_character_block(design)
+    # 重複タグは1回だけ、長い説明文は入らない
+    assert block["prompt_block"].count("long straight black hair") == 1
+    assert "personality" not in block["prompt_block"]
+    assert "cafes" not in block["prompt_block"]
+    assert len(block["prompt_block"].split()) <= 18
+    tags = compress_design_tags(design["must_keep"], design["design"])
+    assert tags[0] == "long straight black hair"
+    assert len(tags) <= 6
