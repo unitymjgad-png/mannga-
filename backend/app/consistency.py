@@ -26,7 +26,9 @@ SHOT_TYPES = ("wide", "medium", "close_up", "extreme_close_up", "splash")
 
 
 def _tokens(text):
-    return [t.strip() for t in re.split(r"[,、/]", str(text or "")) if t.strip()]
+    # 文区切りでも分ける。"leather shoes. Natural hair" のような
+    # 文をまたいだタグが髪タグとして重み付けされる事故を防ぐ。
+    return [t.strip() for t in re.split(r"[,、/.。]", str(text or "")) if t.strip()]
 
 
 # 固定ブロックに残す外見キーワード。髪・目・服装が一貫性の核で、
