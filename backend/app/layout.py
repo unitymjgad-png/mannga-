@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .lettering import (
     PAGE_SIZE,
+    dedupe_dialogues,
     detect_face_boxes,
     draw_dialogue,
     draw_sfx,
@@ -170,6 +171,94 @@ def weighted_frames(frames: List[PanelFrame], panels: List[Dict]) -> List[PanelF
         if next_y is not None:
             gap = next_y - (y + frames[members[0]].height)
             y_cursor += height + gap
+    return [frame for frame in result if frame is not None]
+
+
+def reshape_frames(frames: List[PanelFrame], panels: List[Dict]) -> List[PanelFrame]:
+    """セリフ長に合わせてコマの形を変える（layout-balloon-design.md段階4）。
+
+    61字以上のコマは段を全幅1コマ（横型）にし、同じ段の他コマは
+    次の段へ送る。36〜60字のコマを含む段は高さを増やして縦型に寄せる。
+    長文がなければ現行と同一結果を返す。読み順（右上→左下）と
+    ページ内の総高さは保つ。breakout/bleedコマは対象外。
+    """
+    if len(frames) != len(panels) or len(frames) < 2:
+        return list(frames)
+    chars = [dialogue_text_length(panel) for panel in panels]
+    if max(chars, default=0) < 36:
+        return list(frames)
+    rows: Dict[int, List[int]] = {}
+    for index, frame in enumerate(frames):
+        rows.setdefault(frame.y, []).append(index)
+    # 段の組み替え: 長文コマを単独段に切り出す
+    new_rows: List[List[int]] = []
+    row_base_height: List[int] = []
+    for y in sorted(rows):
+        members = rows[y]
+        base_height = frames[members[0]].height
+        long_members = [
+            i for i in members
+            if chars[i] >= 61 and not _is_breakout(panels[i])
+            and panels[i].get("effect") != "bleed"
+        ]
+        if not long_members or len(members) == 1:
+            new_rows.append(members)
+            row_base_height.append(base_height)
+            continue
+        rest = [i for i in members if i not in long_members]
+        # 読み順を保つ: 長文コマの位置で段を割る
+        pending: List[int] = []
+        for i in members:
+            if i in long_members:
+                if pending:
+                    new_rows.append(pending)
+                    row_base_height.append(base_height)
+                    pending = []
+                new_rows.append([i])
+                row_base_height.append(base_height)
+            else:
+                pending.append(i)
+        if pending:
+            new_rows.append(pending)
+            row_base_height.append(base_height)
+    # 高さ配分: 36字以上を含む段を高く、総高さは元の合計に正規化
+    top = min(frame.y for frame in frames)
+    bottom = max(frame.y + frame.height for frame in frames)
+    gaps_total = (bottom - top) - sum(
+        frames[rows[y][0]].height for y in rows
+    )
+    available = (bottom - top) - max(0, gaps_total) - 12 * max(0, len(new_rows) - len(rows))
+    weights = []
+    for members, base in zip(new_rows, row_base_height):
+        boost = 1.0
+        if any(chars[i] >= 61 for i in members):
+            boost = 1.2
+        elif any(chars[i] >= 36 for i in members):
+            boost = 1.25
+        weights.append(base * boost)
+    scale = available / sum(weights)
+    left_edge = min(frame.x for frame in frames)
+    right_edge = max(frame.x + frame.width for frame in frames)
+    result: List[Optional[PanelFrame]] = [None] * len(frames)
+    y_cursor = top
+    for row_index, members in enumerate(new_rows):
+        if row_index == len(new_rows) - 1:
+            height = bottom - y_cursor
+        else:
+            height = max(120, int(round(weights[row_index] * scale)))
+        total_width = right_edge - left_edge
+        gap = 12 if len(members) > 1 else 0
+        inner = total_width - gap * (len(members) - 1)
+        raw = [frames[i].width for i in members]
+        widths = [max(80, int(round(inner * w / sum(raw)))) for w in raw]
+        widths[-1] += inner - sum(widths)
+        x_cursor = right_edge
+        for position, index in enumerate(members):
+            width = widths[position]
+            x_cursor -= width
+            result[index] = PanelFrame(x_cursor, y_cursor, width, height)
+            x_cursor -= gap
+        y_cursor += height + 12
     return [frame for frame in result if frame is not None]
 
 
@@ -370,7 +459,7 @@ def render_placeholder_page(
     template_id = choose_template(len(panels), template_id)
     frames = TEMPLATES[template_id]
     if template_id.startswith("dynamic-"):
-        frames = weighted_frames(frames, panels)
+        frames = weighted_frames(reshape_frames(frames, panels), panels)
     image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
     _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
@@ -417,7 +506,7 @@ def render_generated_page(
     template_id = choose_template(len(panels), template_id)
     frames = TEMPLATES[template_id]
     if template_id.startswith("dynamic-"):
-        frames = weighted_frames(frames, panels)
+        frames = weighted_frames(reshape_frames(frames, panels), panels)
     image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
     _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
@@ -492,11 +581,12 @@ def render_generated_page(
                 image.paste(fitted, position, fitted if fitted.mode == "RGBA" else None)
 
         draw = ImageDraw.Draw(image)
+        seen_dialogue = set()
         for panel, frame, face_boxes in dialogue_tasks:
             occupied = draw_dialogue(
                 draw,
                 (frame.x, frame.y, frame.width, frame.height),
-                panel.get("dialogue", []),
+                dedupe_dialogues(panel.get("dialogue", []), seen_dialogue),
                 face_boxes,
                 panel.get("characters", []),
             )
