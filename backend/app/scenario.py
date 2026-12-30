@@ -237,6 +237,35 @@ def clean_and_parse(raw: str) -> Dict:
     match = re.search(r"\{.*\}", text, flags=re.DOTALL)
     if match:
         candidates.append(match.group(0))
+    # 途中で切れたJSONの復旧: 開いたままの括弧を閉じる
+    start = text.find("{")
+    if start >= 0:
+        fragment = text[start:]
+        stack = []
+        in_string = False
+        escaped = False
+        for char in fragment:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char in "{[":
+                stack.append(char)
+            elif char in "}]" and stack:
+                stack.pop()
+        if stack or in_string:
+            repaired = fragment.rstrip().rstrip(",")
+            if in_string:
+                repaired += '"'
+            repaired = repaired.rstrip().rstrip(",")
+            repaired += "".join("}" if c == "{" else "]" for c in reversed(stack))
+            candidates.append(repaired)
 
     last_error = None
     for candidate in candidates:
