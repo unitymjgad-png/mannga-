@@ -691,14 +691,16 @@ def ip_adapter_config(environ) -> Optional[dict]:
 
     MANGA_IP_ADAPTER_PATH: ip-adapter-plus_sdxl_vit-h.safetensors のパス
     MANGA_IP_ADAPTER_ENCODER: CLIP ViT-H image_encoder ディレクトリ
-    MANGA_IP_ADAPTER_SCALE: 参照の強さ（既定0.6、0で無効）
+    MANGA_IP_ADAPTER_SCALE: 参照の強さ（既定0.7、0で無効）。
+    実機比較（単独コマ同一seed）: 0.4でも髪型は保たれたが0.8の方が
+    設定画の髪の形に近かった。0.85超は場面指示を無視し始めるため0.7。
     """
     adapter_path = str(environ.get("MANGA_IP_ADAPTER_PATH", "") or "").strip()
     encoder_path = str(environ.get("MANGA_IP_ADAPTER_ENCODER", "") or "").strip()
     if not adapter_path or not encoder_path:
         return None
     try:
-        scale = float(environ.get("MANGA_IP_ADAPTER_SCALE", "0.6"))
+        scale = float(environ.get("MANGA_IP_ADAPTER_SCALE", "0.7"))
     except (TypeError, ValueError) as error:
         raise ValueError("MANGA_IP_ADAPTER_SCALEは数値で指定してください") from error
     if not 0.0 <= scale <= 1.0:
