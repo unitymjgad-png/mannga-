@@ -71,6 +71,9 @@ class Panel(BaseModel):
     # 場面転換の記号: none=通常, scene_change=場所が変わる, time_skip=時間経過,
     # flashback=回想。転換コマは引き・空コマで読者に切り替わりを伝える。
     transition: Literal["none", "scene_change", "time_skip", "flashback"] = "none"
+    # 場面タグ: 導入/日常/接近/緊張/山場/余韻/転換/間。カメラ・サイズの推奨に対応付く
+    scene_tag: Literal["", "introduction", "daily", "approach", "tension",
+                       "climax", "afterglow", "transition", "silent_beat"] = ""
     draft_dialogue: List[Dialogue] = Field(default_factory=list)
     dialogue: List[Dialogue] = Field(default_factory=list)
     dialogue_manual: bool = False
