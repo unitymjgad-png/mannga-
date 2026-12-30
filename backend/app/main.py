@@ -371,6 +371,16 @@ def work_quality(work_id: str):
         "warnings": check_scenario_quality(scenario),
     }
 
+@app.get("/api/works/{work_id}/audit")
+def work_audit(work_id: str):
+    """生成前audit: 画像生成前に直せる問題（キャラ設計不足など）を出す。"""
+    from .audit import audit_scenario
+    work = database.get_work(work_id)
+    if not work or not work.get("scenario_json"):
+        raise HTTPException(status_code=404, detail="Work or scenario not found")
+    return audit_scenario(work["scenario_json"])
+
+
 @app.get("/api/director/plan")
 def get_director_plan(synopsis: str = "", page_count: int = 1):
     """上位漫画AI: ページ配分・見せ場・めくりフックの構成計画を返す。"""
