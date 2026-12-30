@@ -75,3 +75,19 @@ def test_split_face_pair_detected_and_two_people_not_flagged():
     two_people = [(80, 100, 180, 240), (320, 100, 420, 240)]
     assert not any(w["code"] == "split_face"
                    for w in audit_split_faces(two_people, 2, 540))
+
+
+def test_split_screen_divider_detected_and_normal_panel_not_flagged():
+    from PIL import Image, ImageDraw
+    from backend.app.lettering import audit_split_screen
+    split = Image.new("RGB", (512, 512), "white")
+    draw = ImageDraw.Draw(split)
+    draw.rectangle([250, 0, 258, 512], fill="black")
+    draw.ellipse([60, 120, 200, 300], outline="black", width=4)
+    draw.ellipse([320, 120, 460, 300], outline="black", width=4)
+    assert any(w["code"] == "split_screen" for w in audit_split_screen(split))
+    normal = Image.new("RGB", (512, 512), "white")
+    draw = ImageDraw.Draw(normal)
+    draw.ellipse([150, 80, 360, 320], outline="black", width=4)
+    draw.rectangle([0, 420, 512, 512], fill=(200, 200, 200))
+    assert audit_split_screen(normal) == []
