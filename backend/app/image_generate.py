@@ -51,7 +51,7 @@ STAGES = tuple(STAGE_CONFIG)
 # ユーザー決定（2026-12-31）: モノクロ漫画でよい。既定はモノクロ。
 # カラーは表紙・見せ場用に MANGA_COLOR_MODE=color で残す。
 COLOR_MODES = ("monochrome", "color")
-MONOCHROME_PROMPT = "monochrome, grayscale, black and white manga, screentone shading, ink line art, no color"
+MONOCHROME_PROMPT = "monochrome, grayscale, screentone, no color"
 MONOCHROME_NEGATIVE = "color, colored, full color, colorful, colored hair, skin color, saturated colors"
 
 
@@ -502,10 +502,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         "masterpiece, best quality, score_7, safe",
         MONOCHROME_PROMPT if mode == "monochrome" else "full color anime illustration",
         style,
-        "one single scene, same character appearance in every panel, "
-        "anatomically correct hands, five natural fingers, simple readable hand pose, "
-        "correct limb proportions, symmetrical detailed eyes, coherent gaze direction, "
-        "no text, no speech bubbles",
+        "one single scene, five natural fingers, symmetrical eyes, no text, no speech bubbles",
         COMPOSITION_NEGATIVE_SPACE.get(
             panel.get("composition"),
             "leave clear uncluttered negative space and use a simple background",
@@ -517,6 +514,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
     if len(prompt.split()) > 95:
         short_parts = [
             _character_count_phrase(panel),
+            CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
             *fixed_blocks,
             description,
             "monochrome manga ink, clean line art, screentone shading, one single scene, five natural fingers, no text"
@@ -529,6 +527,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         first_sentence = description.split(". ")[0]
         prompt = ", ".join(value for value in [
             _character_count_phrase(panel),
+            CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
             *fixed_blocks,
             first_sentence,
             "monochrome manga ink, clean line art, screentone shading, one single scene, five natural fingers, no text"
