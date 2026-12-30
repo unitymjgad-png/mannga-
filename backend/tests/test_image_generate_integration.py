@@ -382,3 +382,31 @@ def test_multi_reference_scale_is_weaker():
         {"MANGA_IP_ADAPTER_MULTI_SCALE": "0.5"}, 0.7) == 0.5
     assert image_generate.multi_reference_scale(
         {"MANGA_IP_ADAPTER_MULTI_SCALE": "bad"}, 0.7) == 0.35
+
+
+def test_candidate_count_env():
+    from backend.app.image_generate import candidate_count
+    assert candidate_count({}) == 1
+    assert candidate_count({"MANGA_CANDIDATES": "3"}) == 3
+    assert candidate_count({"MANGA_CANDIDATES": "99"}) == 6
+    assert candidate_count({"MANGA_CANDIDATES": "x"}) == 1
+    assert candidate_count({"MANGA_CANDIDATES": "0"}) == 1
+
+
+def test_score_candidate_flat_tone_penalized():
+    from PIL import Image
+    from backend.app.image_generate import score_candidate_image
+    flat = Image.new("RGB", (256, 256), "white")
+    result = score_candidate_image(flat, expected_count=0)
+    assert result["score"] <= 80
+    assert "flat_tone" in result["warnings"]
+
+
+def test_score_candidate_contrast_image_not_flat():
+    from PIL import Image, ImageDraw
+    from backend.app.image_generate import score_candidate_image
+    image = Image.new("RGB", (256, 256), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([40, 40, 120, 200], fill="black")
+    result = score_candidate_image(image, expected_count=0)
+    assert "flat_tone" not in result["warnings"]
