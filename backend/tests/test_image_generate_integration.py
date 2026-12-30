@@ -286,3 +286,50 @@ def test_monochrome_prompt_and_finish():
         Image.new("RGB", (8, 8), (200, 30, 30)))
     pixel = finished.getpixel((0, 0))
     assert pixel[0] == pixel[1] == pixel[2]
+
+
+def test_generate_reference_images_saves_per_character(tmp_path, monkeypatch):
+    from PIL import Image as PILImage
+    from backend.app import image_generate
+
+    class FakeGenerator:
+        def __init__(self, device=None):
+            pass
+
+        def manual_seed(self, seed):
+            return self
+
+    class FakeTorch:
+        Generator = FakeGenerator
+        float32 = "float32"
+        cuda = None
+        backends = None
+
+    class FakeResult:
+        images = [PILImage.new("RGB", (64, 96), "white")]
+
+    class FakePipeline:
+        def to(self, device):
+            return self
+
+        def enable_attention_slicing(self):
+            pass
+
+        def __call__(self, **kwargs):
+            assert "exactly one character" in kwargs["prompt"]
+            return FakeResult()
+
+    monkeypatch.setattr(
+        image_generate, "load_image_pipeline",
+        lambda *args, **kwargs: FakePipeline())
+    work = {"scenario_json": {"character_designs": [
+        {"name": "美咲", "design": "long black hair", "must_keep": "long black hair"},
+        {"name": "健太", "design": "short hair", "must_keep": "short hair"},
+    ]}}
+    result = image_generate.generate_reference_images(
+        work, tmp_path, torch_module=FakeTorch, pipeline_class=object,
+        environ={})
+    names = [item["name"] for item in result["references"]]
+    assert names == ["美咲", "健太"]
+    assert (tmp_path / "reference-美咲.png").is_file()
+    assert (tmp_path / "reference-健太.png").is_file()
