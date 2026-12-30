@@ -596,14 +596,14 @@ def choose_dialogue_position(
             if (center[0] - frame_center_x) * (face_center[0] - frame_center_x) <= 0 and center[0] != face_center[0]:
                 opposite = 1
             speaker_distance = abs(center[0] - face_center[0])
-            # しっぽ長さの上限: コマ対角の40%を超えたら超過分を減点し、
+            # しっぽ長さの上限: コマ対角の30%を超えたら超過分を減点し、
             # 話者の顔へ寄せる圧力を強める（長すぎるしっぽは誰のセリフか
-            # 分からなくなる）。
+            # 分からなくなる。実機でコマ5の長大なしっぽが残ったため40→30%）。
             tail_length = (
                 (center[0] - face_center[0]) ** 2
                 + (center[1] - face_center[1]) ** 2
             ) ** 0.5
-            tail_limit = 0.4 * (width ** 2 + height ** 2) ** 0.5
+            tail_limit = 0.3 * (width ** 2 + height ** 2) ** 0.5
             tail_excess = int(max(0.0, tail_length - tail_limit))
         order_distance = abs(position[0] - ideal_x) + abs(position[1] - ideal_y) * 2
         # ページ単位の読み順: 前の吹き出しより右上へ戻る配置は
