@@ -263,7 +263,7 @@ def test_reference_image_prefers_design_then_output_dir(tmp_path):
 def test_build_reference_prompt_includes_fixed_design():
     prompt = image_generate.build_reference_prompt(
         {"design": "bob hair, beige knit", "must_keep": "bob hair"})
-    assert "exactly one character" in prompt
+    assert "solo" in prompt
     assert "bob hair, beige knit" in prompt
     assert "plain white background" in prompt
 
@@ -316,7 +316,7 @@ def test_generate_reference_images_saves_per_character(tmp_path, monkeypatch):
             pass
 
         def __call__(self, **kwargs):
-            assert "exactly one character" in kwargs["prompt"]
+            assert "solo" in kwargs["prompt"]
             return FakeResult()
 
     monkeypatch.setattr(
