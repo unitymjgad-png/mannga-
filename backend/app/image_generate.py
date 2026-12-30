@@ -10,7 +10,7 @@ import requests
 
 NEGATIVE_PROMPT = (
     "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, "
-    "colorful, saturated colors, rainbow, neon, "
+    "color, colored, full color, colorful, saturated colors, rainbow, neon, colored hair, skin color, "
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
     "extra people, extra animals, duplicate characters, bad hands, extra fingers, missing fingers, deformed hands, "
     "fused fingers, too many fingers, bad anatomy, deformed limbs, extra limbs, missing limbs, "
@@ -42,6 +42,29 @@ STAGE_CONFIG = {
     },
 }
 STAGES = tuple(STAGE_CONFIG)
+
+# ユーザー決定（2026-12-31）: モノクロ漫画でよい。既定はモノクロ。
+# カラーは表紙・見せ場用に MANGA_COLOR_MODE=color で残す。
+COLOR_MODES = ("monochrome", "color")
+MONOCHROME_PROMPT = "monochrome, grayscale, black and white manga, screentone shading, ink line art, no color"
+MONOCHROME_NEGATIVE = "color, colored, full color, colorful, colored hair, skin color, saturated colors"
+
+
+def color_mode(environ=None) -> str:
+    environ = os.environ if environ is None else environ
+    mode = str(environ.get("MANGA_COLOR_MODE", "monochrome") or "monochrome").strip().lower()
+    if mode not in COLOR_MODES:
+        raise ValueError("MANGA_COLOR_MODEはmonochromeかcolorにしてください")
+    return mode
+
+
+def apply_monochrome_finish(image):
+    """仕上げ: グレースケール化＋コントラスト＋階調を落としてトーンらしくする。"""
+    from PIL import Image, ImageOps
+    gray = ImageOps.autocontrast(image.convert("L"), cutoff=1)
+    # 階調を6bit相当に落とし、ベタ・トーン・白の読み分けを強める
+    gray = ImageOps.posterize(gray, 6)
+    return gray.convert("RGB")
 
 ROUGH_NEGATIVE_PROMPT = (
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
@@ -416,13 +439,17 @@ def _character_count_phrase(panel: dict) -> str:
     return ""
 
 
-def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None) -> str:
+def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mode: str = "monochrome") -> str:
     description = panel.get("image_description_en")
     if not description:
         raise ValueError("画像生成前にコマ描写を英訳してください")
     if stage not in STAGE_CONFIG:
         raise ValueError("画像生成段階はrough/draft/line/finalにしてください")
     style = STAGE_CONFIG[stage]["style"]
+    if mode == "color":
+        style = style.replace("monochrome ", "").replace("screentone shading", "soft cel shading")
+    elif mode != "monochrome":
+        raise ValueError("MANGA_COLOR_MODEはmonochromeかcolorにしてください")
     fixed_blocks = []
     if bible:
         try:
@@ -437,6 +464,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None) ->
         *fixed_blocks,
         description,
         "masterpiece, best quality, score_7, safe",
+        MONOCHROME_PROMPT if mode == "monochrome" else "full color anime illustration",
         style,
         "one single scene, same character appearance in every panel, "
         "anatomically correct hands, five natural fingers, simple readable hand pose, "
@@ -692,7 +720,8 @@ def generate_panel_images(
             bible = None
         aspects = frame_aspects_for_pages(scenario.get("pages", []))
         for panel_number, panel in panels:
-            prompt = build_panel_prompt(panel, stage, bible=bible)
+            mode = color_mode(environ)
+            prompt = build_panel_prompt(panel, stage, bible=bible, mode=mode)
             negative_extra = ""
             if bible:
                 try:
@@ -711,6 +740,8 @@ def generate_panel_images(
             generator = torch_module.Generator(device=device).manual_seed(panel_seed)
             negative = ((ROUGH_NEGATIVE_PROMPT if stage in {"rough", "draft"} else NEGATIVE_PROMPT)
                         + (", " + negative_extra if negative_extra else ""))
+            if mode == "monochrome" and MONOCHROME_NEGATIVE not in negative:
+                negative += ", " + MONOCHROME_NEGATIVE
             prev_image = previous_stage_image(output_dir, panel_number, stage)
             reference_path = None
             reference_kwargs = {}
@@ -764,7 +795,10 @@ def generate_panel_images(
                 )
             suffix = STAGE_CONFIG[stage]["suffix"]
             image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
-            output.images[0].save(image_path)
+            finished = output.images[0]
+            if mode == "monochrome":
+                finished = apply_monochrome_finish(finished)
+            finished.save(image_path)
             results.append({
                 "panel_no": panel_number,
                 "prompt": prompt,
