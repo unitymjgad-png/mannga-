@@ -62,16 +62,25 @@ def compress_design_tags(must_keep, body, max_tags=6, max_words=16):
         tags.append(tag)
         words += count
 
+    def shorten(clause):
+        # 長い句は外見キーワードを含む部分だけを残す。
+        # 例: "Dark brown medium hair with a silver braid on the left"
+        #   -> "Dark brown medium hair"（キーワード直後で切る）
+        words = clause.split()
+        if len(words) <= 5:
+            return clause
+        for i, word in enumerate(words):
+            if word.lower().strip(".,") in _APPEARANCE_KEYWORDS and i >= 1:
+                return " ".join(words[max(0, i - 3):i + 1])
+        return ""
+
     for tag in _tokens(must_keep):
-        if len(tag.split()) <= 5:
-            add(tag)
+        add(shorten(tag.strip(" .")))
     for clause in _tokens(body):
         clause = clause.strip(" .")
-        if not clause or len(clause.split()) > 5:
-            continue
-        if any(k in clause.lower() for k in _APPEARANCE_KEYWORDS):
-            add(clause)
-    return tags
+        if clause and any(k in clause.lower() for k in _APPEARANCE_KEYWORDS):
+            add(shorten(clause))
+    return [t for t in tags if t]
 
 
 def build_character_block(design):
