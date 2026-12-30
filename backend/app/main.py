@@ -394,6 +394,25 @@ def generate_reference_images(work_id: str, seed: int = 2026):
         raise HTTPException(status_code=404, detail="Work or scenario not found")
     designs = work["scenario_json"].get("character_designs") or []
     if not designs:
+        # 画像生成前はcharacter_designsが空のことがある。キャラ案から補完する。
+        import re as _re
+        designs = []
+        for character in work.get("characters_json") or []:
+            name = _re.sub(r"（.*?）|\(.*?\)", "",
+                           str(character.get("name", ""))).strip()
+            if not name:
+                continue
+            design_text = ", ".join(
+                str(character.get(key, "")).strip()
+                for key in ("hairstyle", "clothing", "visual_design")
+                if str(character.get(key, "")).strip()
+            )
+            designs.append({"name": name, "design": design_text,
+                            "must_keep": design_text})
+        if designs:
+            work["scenario_json"]["character_designs"] = designs
+            database.update_work_scenario(work_id, work["scenario_json"])
+    if not designs:
         raise HTTPException(status_code=422, detail="character_designsがありません")
     job = database.create_job(work_id, "reference")
 
