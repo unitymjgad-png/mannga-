@@ -3,6 +3,10 @@ let currentWorkId = null;
 let currentScenario = null;
 let currentPanelImages = [];
 let currentPageNo = 1;
+let storyboardPageNo = 1;
+let storyboardConfirmed = false;
+let storyboardDirty = true;
+let storyboardRoughReady = false;
 let currentSettings = null;
 
 const form = document.querySelector("#create-form");
@@ -33,6 +37,13 @@ const scenarioPreview = document.querySelector("#scenario-preview");
 const scenarioTitle = document.querySelector("#scenario-title");
 const scenarioStoryText = document.querySelector("#scenario-story-text");
 const scenarioOutline = document.querySelector("#scenario-outline");
+const storyboardBoard = document.querySelector("#storyboard-board");
+const storyboardPageSelect = document.querySelector("#storyboard-page-select");
+const storyboardPageControl = document.querySelector("#storyboard-page-control");
+const storyboardSaveButton = document.querySelector("#storyboard-save-button");
+const storyboardRoughButton = document.querySelector("#storyboard-rough-button");
+const storyboardFinalButton = document.querySelector("#storyboard-final-button");
+const storyboardSaveState = document.querySelector("#storyboard-save-state");
 const qualityPanel = document.querySelector("#quality-panel");
 const qualityScore = document.querySelector("#quality-score");
 const qualityWarnings = document.querySelector("#quality-warnings");
@@ -50,9 +61,123 @@ const settingsResetButton = document.querySelector("#settings-reset-button");
 let historyWorks = [];
 let characterDrafts = [];
 let scenarioRequestBase = null;
+let selectedStoryMode = "template";
+
+const STORY_TEMPLATES = {
+  "NTR・関係の揺らぎ": ["既存の関係と信頼を紹介", "満たされない望み・小さな違和感", "第三者との接点", "秘密または話し合い", "発覚と主人公の選択", "修復・決別・再定義の結末"],
+  "幼馴染・再会": ["成人した二人の現在を紹介", "共有する記憶や約束", "再会または日常の接点", "気持ちのすれ違い", "本音を伝えるきっかけ", "告白・友情継続・別々の道"],
+  "女教師・立場の違い": ["成人同士として人物を紹介", "仕事上の立場と日常", "共通の課題で接点ができる", "個人的な関心と境界の確認", "周囲への影響を考える", "環境を整える・関係を終える結末"],
+  "秘密の関係": ["秘密を抱える人物を紹介", "隠す理由を示す", "関係が深まるきっかけ", "秘密を守る負担", "明かすか続けるかの選択", "公表・継続・決別の結末"],
+  "ボーイッシュな相手役": ["成人した二人と関係性を紹介", "相手役の普段の魅力と意外な一面", "距離が縮まる出来事", "言えない気持ちやすれ違い", "本音を伝える転換点", "二人が選ぶ関係の結末"],
+  "自由設定": ["主人公と望みを紹介", "物語を動かす出来事", "関係や状況が変化", "選択に迷う場面", "決断と結果", "結末と余韻"],
+};
+
+const flowNodes = document.querySelector("#flow-nodes");
+const templateFlow = document.querySelector("#template-flow");
+const customFlow = document.querySelector("#custom-flow");
+const situationField = form.querySelector('[name="situation"]');
+const situationButtons = [...document.querySelectorAll("[data-situation]")];
+
+function selectedSituation() {
+  return situationField?.value || "自由設定";
+}
+
+function renderTemplateFlow() {
+  if (!templateFlow) return;
+  templateFlow.replaceChildren();
+  const nodes = STORY_TEMPLATES[selectedSituation()] || STORY_TEMPLATES["自由設定"];
+  nodes.forEach((text, index) => {
+    const node = document.createElement("div");
+    node.className = "flow-preview-node";
+    node.innerHTML = `<span class="flow-node-number">${index + 1}</span>`;
+    const label = document.createElement("span");
+    label.textContent = text;
+    node.append(label);
+    templateFlow.append(node);
+    if (index < nodes.length - 1) {
+      const arrow = document.createElement("span");
+      arrow.className = "flow-arrow";
+      arrow.textContent = "↓";
+      arrow.setAttribute("aria-hidden", "true");
+      templateFlow.append(arrow);
+    }
+  });
+}
+
+function renderCustomFlow(values = null) {
+  if (!flowNodes) return;
+  const beats = values || [...flowNodes.querySelectorAll("textarea")].map(input => input.value);
+  const nodes = beats.length ? beats : (STORY_TEMPLATES[selectedSituation()] || STORY_TEMPLATES["自由設定"]).slice(0, 4);
+  flowNodes.replaceChildren();
+  nodes.forEach((text, index) => {
+    const card = document.createElement("article");
+    card.className = "flow-node-card";
+    const number = document.createElement("span");
+    number.className = "flow-node-number";
+    number.textContent = String(index + 1);
+    const input = document.createElement("textarea");
+    input.rows = 2;
+    input.value = text;
+    input.setAttribute("aria-label", `場面 ${index + 1}`);
+    const actions = document.createElement("div");
+    actions.className = "node-move-actions";
+    [["↑", -1, "上へ"], ["↓", 1, "下へ"], ["削除", 0, "削除"]].forEach(([label, move, title]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "node-action";
+      button.textContent = label;
+      button.setAttribute("aria-label", `場面 ${index + 1} を${title}`);
+      button.disabled = (move < 0 && index === 0) || (move > 0 && index === nodes.length - 1);
+      button.addEventListener("click", () => {
+        const current = [...flowNodes.querySelectorAll("textarea")].map(field => field.value);
+        if (move === 0) current.splice(index, 1);
+        else [current[index], current[index + move]] = [current[index + move], current[index]];
+        renderCustomFlow(current.length ? current : ["新しい場面"]);
+      });
+      actions.append(button);
+    });
+    card.append(number, input, actions);
+    flowNodes.append(card);
+  });
+}
+
+function setStoryMode(mode) {
+  selectedStoryMode = mode;
+  document.querySelectorAll("[data-story-mode]").forEach(button => {
+    const selected = button.dataset.storyMode === mode;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+  templateFlow.hidden = mode !== "template";
+  customFlow.hidden = mode !== "custom";
+  if (mode === "custom" && !flowNodes.children.length) renderCustomFlow();
+}
+
+situationButtons.forEach(button => button.addEventListener("click", () => {
+  situationButtons.forEach(item => {
+    const selected = item === button;
+    item.classList.toggle("selected", selected);
+    item.setAttribute("aria-pressed", String(selected));
+  });
+  situationField.value = button.dataset.situation;
+  renderTemplateFlow();
+  if (selectedStoryMode === "custom") renderCustomFlow();
+}));
+
+document.querySelectorAll("[data-story-mode]").forEach(button => {
+  button.addEventListener("click", () => setStoryMode(button.dataset.storyMode));
+});
+
+document.querySelector("#add-flow-node")?.addEventListener("click", () => {
+  const current = [...flowNodes.querySelectorAll("textarea")].map(input => input.value);
+  current.push("新しい場面を入力");
+  renderCustomFlow(current);
+});
+
+renderTemplateFlow();
 
 
-const STEP_ORDER = ["scenario", "characters", "generate", "accuracy", "confirm", "edit"];
+const STEP_ORDER = ["scenario", "characters", "storyboard", "generate", "accuracy", "confirm", "edit"];
 let currentStep = "scenario";
 let currentTemplateId = "";
 let templateFrames = {};
@@ -106,6 +231,32 @@ pageSelect.addEventListener("change", () => {
   pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
   pageImage.onerror = () => setCanvasVisible(false);
   if (currentStep === "edit") renderLetteringEditor();
+});
+
+storyboardPageSelect.addEventListener("change", () => {
+  storyboardPageNo = Number(storyboardPageSelect.value) || 1;
+  renderStoryboardPage();
+});
+
+storyboardSaveButton.addEventListener("click", async () => {
+  if (!currentWorkId || !currentScenario || !storyboardDirty) return;
+  storyboardSaveButton.disabled = true;
+  status.textContent = "ネームを保存しています";
+  try {
+    await persistCurrentScenario();
+    storyboardDirty = false;
+    storyboardConfirmed = true;
+    const totalPanels = currentScenario.pages.reduce((sum, page) => sum + page.panels.length, 0);
+    const roughCount = currentPanelImages.filter(item => /-rough\.png$/i.test(item.image_path || "")).length;
+    storyboardRoughReady = roughCount === totalPanels;
+    storyboardSaveState.textContent = storyboardRoughReady ? "ネーム保存済み・ラフ確認済み" : "ネーム保存済み・ラフ未作成";
+    storyboardSaveState.classList.remove("unsaved");
+    updateStoryboardActions();
+    status.textContent = "ネームを保存しました。ラフを作成して画面と芝居を確認してください";
+  } catch (error) {
+    status.textContent = `ネームを保存できませんでした: ${error.message}`;
+    updateStoryboardActions();
+  }
 });
 
 async function refreshQuality() {
@@ -175,6 +326,203 @@ function renderScenarioPreview(scenarioData) {
     item.textContent = `コマ ${index + 1}\n${lines.join("\n")}`;
     scenarioOutline.append(item);
   });
+}
+
+const STORYBOARD_COMPOSITIONS = {
+  wide_shot: "ロング・引き",
+  medium_shot: "ミドル",
+  close_up_eyes: "目のアップ",
+  low_angle: "ローアングル",
+  high_angle: "俯瞰",
+  action_blur: "動き・アクション",
+  over_shoulder: "肩越し",
+  dutch_angle: "斜め構図",
+  detail: "手元・小物アップ",
+};
+
+function updateStoryboardActions() {
+  const hasScenario = Boolean(currentWorkId && currentScenario?.pages?.length);
+  storyboardSaveButton.disabled = !hasScenario || !storyboardDirty;
+  storyboardRoughButton.disabled = !hasScenario || storyboardDirty || !storyboardConfirmed;
+  storyboardFinalButton.disabled = !hasScenario || storyboardDirty || !storyboardRoughReady;
+}
+
+function markStoryboardDirty() {
+  storyboardDirty = true;
+  storyboardConfirmed = false;
+  storyboardRoughReady = false;
+  storyboardSaveState.textContent = "変更あり・未保存";
+  storyboardSaveState.classList.add("unsaved");
+  updateStoryboardActions();
+}
+
+function updateStoryboardPreview(card, panel, panelNo) {
+  const caption = card.querySelector(".storyboard-thumb-caption");
+  const scene = panel.scene || "場面未設定";
+  const action = panel.action || "動作未設定";
+  const composition = STORYBOARD_COMPOSITIONS[panel.composition] || "構図未設定";
+  caption.textContent = `${scene} ／ ${action} ／ ${composition}`;
+  card.querySelector(".storyboard-number").textContent = String(panelNo).padStart(2, "0");
+  const dialogue = (panel.draft_dialogue || panel.dialogue || [])
+    .map(line => line.text).filter(Boolean).join("／");
+  card.querySelector(".storyboard-balloon").textContent = dialogue || "仮セリフ";
+}
+
+function appendStoryboardField(parent, title, value, onInput, multiline = false) {
+  const label = document.createElement("label");
+  label.append(document.createTextNode(title));
+  const input = document.createElement(multiline ? "textarea" : "input");
+  input.value = value || "";
+  if (multiline) input.rows = 2;
+  input.addEventListener("input", () => onInput(input.value));
+  label.append(input);
+  parent.append(label);
+  return input;
+}
+
+function renderStoryboardPage() {
+  storyboardBoard.replaceChildren();
+  if (!currentScenario?.pages?.length) {
+    storyboardBoard.textContent = "シナリオがありません。先にシナリオを生成してください。";
+    storyboardPageSelect.replaceChildren();
+    updateStoryboardActions();
+    return;
+  }
+  storyboardPageNo = Math.min(Math.max(1, storyboardPageNo), currentScenario.pages.length);
+  storyboardPageSelect.replaceChildren();
+  currentScenario.pages.forEach((page, index) => {
+    const option = document.createElement("option");
+    option.value = String(index + 1);
+    option.textContent = `ページ ${index + 1}`;
+    storyboardPageSelect.append(option);
+  });
+  storyboardPageSelect.value = String(storyboardPageNo);
+  storyboardPageControl.hidden = currentScenario.pages.length < 2;
+  const pageIndex = storyboardPageNo - 1;
+  const page = currentScenario.pages[pageIndex];
+  const panelOffset = currentScenario.pages.slice(0, pageIndex)
+    .reduce((sum, item) => sum + (item.panels?.length || 0), 0);
+
+  (page.panels || []).forEach((panel, index) => {
+    if (!panel.draft_dialogue) panel.draft_dialogue = panel.dialogue || [];
+    if (!panel.composition || !STORYBOARD_COMPOSITIONS[panel.composition]) panel.composition = "medium_shot";
+    const panelNo = panelOffset + index + 1;
+    const card = document.createElement("article");
+    card.className = "storyboard-card";
+    const thumbnail = document.createElement("div");
+    thumbnail.className = "storyboard-thumbnail";
+    const rough = !storyboardDirty && currentPanelImages.find(item => item.panel_no === panelNo && /-rough\.png$/i.test(item.image_path || ""));
+    if (rough) {
+      const image = document.createElement("img");
+      image.src = `${API}/api/works/${currentWorkId}/panels/${panelNo}/image?t=${Date.now()}`;
+      image.alt = `コマ${panelNo}のラフ画像`;
+      thumbnail.append(image);
+      const badge = document.createElement("span");
+      badge.className = "rough-badge";
+      badge.textContent = "ROUGH";
+      thumbnail.append(badge);
+    } else {
+      const silhouette = document.createElement("div");
+      silhouette.className = "storyboard-silhouette";
+      silhouette.setAttribute("aria-hidden", "true");
+      thumbnail.append(silhouette);
+    }
+    const number = document.createElement("span");
+    number.className = "storyboard-number";
+    const balloon = document.createElement("span");
+    balloon.className = "storyboard-balloon";
+    const caption = document.createElement("span");
+    caption.className = "storyboard-thumb-caption";
+    thumbnail.append(number, balloon, caption);
+
+    const details = document.createElement("div");
+    details.className = "storyboard-fields";
+    const cardHead = document.createElement("div");
+    cardHead.className = "storyboard-card-head";
+    const heading = document.createElement("h2");
+    heading.textContent = `コマ ${panelNo}`;
+    cardHead.append(heading);
+    const reorder = document.createElement("div");
+    reorder.className = "storyboard-reorder";
+    [["↑", -1], ["↓", 1]].forEach(([label, delta]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "node-action";
+      button.textContent = label;
+      button.setAttribute("aria-label", `コマ${panelNo}を${delta < 0 ? "前" : "後ろ"}へ移動`);
+      button.disabled = index + delta < 0 || index + delta >= page.panels.length;
+      button.addEventListener("click", () => {
+        [page.panels[index], page.panels[index + delta]] = [page.panels[index + delta], page.panels[index]];
+        markStoryboardDirty();
+        renderStoryboardPage();
+      });
+      reorder.append(button);
+    });
+    cardHead.append(reorder);
+    details.append(cardHead);
+    appendStoryboardField(details, "場面", panel.scene, value => {
+      panel.scene = value;
+      updateStoryboardPreview(card, panel, panelNo);
+      markStoryboardDirty();
+    });
+    appendStoryboardField(details, "動作・芝居", panel.action, value => {
+      panel.action = value;
+      updateStoryboardPreview(card, panel, panelNo);
+      markStoryboardDirty();
+    }, true);
+    appendStoryboardField(details, "表情・感情", panel.expression, value => {
+      panel.expression = value;
+      markStoryboardDirty();
+    });
+    const compositionLabel = document.createElement("label");
+    compositionLabel.append(document.createTextNode("カメラ・構図"));
+    const composition = document.createElement("select");
+    Object.entries(STORYBOARD_COMPOSITIONS).forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      composition.append(option);
+    });
+    composition.value = panel.composition;
+    composition.addEventListener("change", () => {
+      panel.composition = composition.value;
+      updateStoryboardPreview(card, panel, panelNo);
+      markStoryboardDirty();
+    });
+    compositionLabel.append(composition);
+    details.append(compositionLabel);
+    const sizeLabel = document.createElement("label");
+    sizeLabel.append(document.createTextNode("コマの強弱"));
+    const sizeSelect = document.createElement("select");
+    [["normal", "通常"], ["large", "大ゴマ・見せ場"]].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      sizeSelect.append(option);
+    });
+    sizeSelect.value = panel.size === "large" ? "large" : "normal";
+    sizeSelect.addEventListener("change", () => {
+      panel.size = sizeSelect.value;
+      markStoryboardDirty();
+    });
+    sizeLabel.append(sizeSelect);
+    details.append(sizeLabel);
+    const dialogues = panel.draft_dialogue;
+    if (!dialogues.length) {
+      dialogues.push({speaker: panel.characters?.[0] || "", text: "", bubble: "normal"});
+    }
+    dialogues.forEach((line, dialogueIndex) => {
+      appendStoryboardField(details, dialogueIndex === 0 ? "仮セリフ" : `仮セリフ ${dialogueIndex + 1}`, line.text, value => {
+        line.text = value;
+        updateStoryboardPreview(card, panel, panelNo);
+        markStoryboardDirty();
+      }, true);
+    });
+    card.append(thumbnail, details);
+    updateStoryboardPreview(card, panel, panelNo);
+    storyboardBoard.append(card);
+  });
+  updateStoryboardActions();
 }
 
 function appendTextField(parent, name, value, onInput, multiline = false) {
@@ -482,12 +830,22 @@ async function openHistoryWork(workId) {
       setCanvasVisible(false);
       downloadButton.disabled = true;
     }
+    storyboardPageNo = 1;
+    storyboardRoughReady = currentPanelImages.length > 0
+      && currentPanelImages.every(item => /-rough\.png$/i.test(item.image_path || ""));
+    storyboardDirty = !page && !storyboardRoughReady;
+    storyboardConfirmed = storyboardRoughReady || Boolean(page);
+    storyboardSaveState.textContent = storyboardRoughReady
+      ? "ネーム保存済み・ラフ確認済み"
+      : "ネーム保存済み・ラフ未作成";
+    storyboardSaveState.classList.remove("unsaved");
+    renderStoryboardPage();
     const evaluationCount = work.evaluations ? work.evaluations.length : 0;
     renderEvaluations(work.evaluations || []);
     setNextEnabled("#generate-next", true);
     setNextEnabled("#accuracy-next", true);
     setNextEnabled("#confirm-next", Boolean(page));
-    setStep(page ? "confirm" : "generate");
+    setStep(storyboardRoughReady || !page ? "storyboard" : "confirm");
     status.textContent = `作品を開きました（採点 ${evaluationCount} 回）`;
   } catch (error) {
     status.textContent = `作品を開けませんでした: ${error.message}`;
@@ -626,6 +984,18 @@ async function pollJob(jobId, label, estimateSeconds) {
 function readScenarioRequest() {
   const data = new FormData(form);
   const pageCount = Math.max(1, Math.min(24, Number(data.get("page_count")) || 1));
+  const beats = selectedStoryMode === "custom"
+    ? [...flowNodes.querySelectorAll("textarea")].map(input => input.value.trim()).filter(Boolean)
+    : (STORY_TEMPLATES[selectedSituation()] || STORY_TEMPLATES["自由設定"]);
+  const storyBranch = selectedStoryMode === "custom" ? (data.get("story_branch") || "関係修復") : data.get("ending");
+  const synopsis = [
+    data.get("synopsis"),
+    "シチュエーション: " + selectedSituation(),
+    "骨組み方式: " + (selectedStoryMode === "custom" ? "ユーザー作成" : "既存テンプレート"),
+    "場面フロー: " + beats.map((beat, index) => `${index + 1}. ${beat}`).join(" → "),
+    "結末・分岐: " + storyBranch,
+    "登場人物は全員成人として描写する。各人物の意思と選択を物語上で明確にする。",
+  ].filter(Boolean).join("\n\n");
   return {
     genre: data.get("genre"),
     mood: data.get("mood"),
@@ -633,7 +1003,7 @@ function readScenarioRequest() {
     page_count: pageCount,
     ending: data.get("ending"),
     characters: [],
-    synopsis: data.get("synopsis"),
+    synopsis,
   };
 }
 
@@ -648,7 +1018,6 @@ function renderCharacterCards() {
     for (const [field, label, multiline] of [
       ["name", "名前", false],
       ["role_label", "役割（ヒロイン／相棒など）", false],
-      ["age_group", "年齢層", false],
       ["hairstyle", "髪型・髪色", false],
       ["clothing", "服装", false],
       ["personality", "性格", false],
@@ -665,6 +1034,34 @@ function renderCharacterCards() {
       fieldLabel.append(input);
       card.append(fieldLabel);
     }
+    const ageLabel = document.createElement("label");
+    ageLabel.append(document.createTextNode("年齢（成人）"));
+    const ageSelect = document.createElement("select");
+    ["20代前半（成人）", "20代後半（成人）", "30代前半（成人）", "30代後半（成人）", "40代以上（成人）"].forEach(age => {
+      const option = document.createElement("option");
+      option.value = age;
+      option.textContent = age;
+      ageSelect.append(option);
+    });
+    ageSelect.value = ageSelect.querySelector(`option[value="${CSS.escape(character.age_group || "20代前半（成人）")}"]`)
+      ? (character.age_group || "20代前半（成人）") : "20代前半（成人）";
+    ageSelect.addEventListener("change", () => { character.age_group = ageSelect.value; });
+    ageLabel.append(ageSelect);
+    card.append(ageLabel);
+
+    const styleLabel = document.createElement("label");
+    styleLabel.append(document.createTextNode("キャラクター属性"));
+    const styleSelect = document.createElement("select");
+    [["", "指定なし"], ["boyish", "ボーイッシュ"], ["soft", "柔らかい雰囲気"], ["cool", "クール"], ["cheerful", "活発"], ["elegant", "大人っぽい"], ["custom", "自由入力"]].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      styleSelect.append(option);
+    });
+    styleSelect.value = character.style_preset || (selectedSituation() === "ボーイッシュな相手役" && index === 1 ? "boyish" : "");
+    styleSelect.addEventListener("change", () => { character.style_preset = styleSelect.value; });
+    styleLabel.append(styleSelect);
+    card.append(styleLabel);
     characterCards.append(card);
   });
   characterApproval.hidden = false;
@@ -706,7 +1103,23 @@ async function submitScenarioWithCharacters() {
   }
   const body = {
     ...scenarioRequestBase,
-    characters: characterDrafts.map(character => ({...character})),
+    characters: characterDrafts.map(character => {
+      const copy = {...character};
+      const styles = {
+        boyish: "ボーイッシュ。動きやすい服装、自然体の所作、本人らしい短めの髪型などを候補にし、本人の好みを優先する。",
+        soft: "柔らかい雰囲気。",
+        cool: "クールな雰囲気。",
+        cheerful: "活発で明るい雰囲気。",
+        elegant: "落ち着いた大人っぽい雰囲気。",
+      };
+      const style = styles[copy.style_preset];
+      if (style) {
+        copy.personality = [copy.personality, style].filter(Boolean).join(" ");
+        copy.visual_design = [copy.visual_design, style].filter(Boolean).join(" ");
+      }
+      delete copy.style_preset;
+      return copy;
+    }),
   };
   setStep("generate");
   setNextEnabled("#generate-next", false);
@@ -720,6 +1133,10 @@ async function submitScenarioWithCharacters() {
   currentWorkId = null;
   currentScenario = null;
   currentPanelImages = [];
+  storyboardPageNo = 1;
+  storyboardDirty = true;
+  storyboardConfirmed = false;
+  storyboardRoughReady = false;
   updateRewriteDialogueButton();
   scenarioEditor.replaceChildren();
   updateScenarioJson();
@@ -745,8 +1162,14 @@ async function submitScenarioWithCharacters() {
     currentPanelImages = work.panels || [];
     renderScenarioEditor(work.scenario_json);
     showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
-    setStep("generate");
-    status.textContent = "シナリオ生成完了";
+    storyboardDirty = true;
+    storyboardConfirmed = false;
+    storyboardRoughReady = false;
+    storyboardSaveState.textContent = "未確認のネーム";
+    storyboardSaveState.classList.add("unsaved");
+    renderStoryboardPage();
+    setStep("storyboard");
+    status.textContent = "シナリオ生成完了。清書前に絵コンテ・ネームを確認してください";
     layoutButton.disabled = false;
     imageButton.disabled = false;
     evaluateButton.disabled = false;
@@ -864,27 +1287,55 @@ downloadButton.addEventListener("click", () => {
   window.location.href = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/download`;
 });
 
-imageButton.addEventListener("click", async () => {
-  if (!currentWorkId) return;
-  imageButton.disabled = true;
+async function generateImages(stage) {
+  if (!currentWorkId || !currentScenario) return;
+  if (stage === "rough" && (!storyboardConfirmed || storyboardDirty)) {
+    status.textContent = "先にネームを保存・確認してください";
+    return;
+  }
+  if (stage === "final" && (!storyboardRoughReady || storyboardDirty)) {
+    status.textContent = "ラフを確認し、必要な修正を保存してから清書へ進んでください";
+    return;
+  }
+  const trigger = stage === "rough" ? storyboardRoughButton : imageButton;
+  trigger.disabled = true;
   layoutButton.disabled = true;
-  status.textContent = "コマ画像を生成しています";
+  status.textContent = stage === "rough" ? "各コマのラフを生成しています" : "清書画像を生成しています";
   try {
     await persistCurrentScenario();
-    const response = await fetch(`${API}/api/works/${currentWorkId}/images/generate?seed=2026`, {
+    const response = await fetch(`${API}/api/works/${currentWorkId}/images/generate?seed=2026&stage=${stage}`, {
       method: "POST",
     });
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
     const panelCount = currentScenario.pages.reduce((sum, page) => sum + page.panels.length, 0);
-    const job = await pollJob(result.job.id, "コマ画像生成・セリフ清書", 30 + panelCount * 80);
+    const label = stage === "rough" ? "絵コンテ用ラフ生成" : "コマ清書・セリフ清書";
+    const job = await pollJob(result.job.id, label, 20 + panelCount * (stage === "rough" ? 35 : 80));
     if (job.status === "failed") throw new Error(job.error || "コマ画像生成に失敗しました");
     const workResponse = await fetch(`${API}/api/works/${currentWorkId}`);
     if (!workResponse.ok) throw new Error(await workResponse.text());
     const work = await workResponse.json();
     currentPanelImages = work.panels || [];
+    currentScenario = work.scenario_json;
     renderScenarioEditor(work.scenario_json);
     showPanels(work.scenario_json.pages[currentPageNo - 1].panels, currentPanelImages);
+    if (stage === "rough") {
+      storyboardDirty = false;
+      storyboardConfirmed = true;
+      storyboardRoughReady = currentPanelImages.length >= panelCount
+        && currentPanelImages.every(item => /-rough\.png$/i.test(item.image_path || ""));
+      storyboardSaveState.textContent = storyboardRoughReady
+        ? "ネーム保存済み・ラフ確認済み"
+        : "ラフが未完了です。再試行してください";
+      storyboardSaveState.classList.remove("unsaved");
+      renderStoryboardPage();
+      updateStoryboardActions();
+      setStep("storyboard");
+      status.textContent = storyboardRoughReady
+        ? "ラフができました。読み順・ポーズ・画面の見やすさを確認し、修正後はネームを保存してラフを更新してください"
+        : "全コマのラフがそろいませんでした。ラフ生成を再実行してください";
+      return;
+    }
     pageImage.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
     setCanvasVisible(true);
     downloadButton.disabled = false;
@@ -896,9 +1347,18 @@ imageButton.addEventListener("click", async () => {
   } catch (error) {
     status.textContent = error.message;
   } finally {
-    imageButton.disabled = false;
+    trigger.disabled = false;
+    updateStoryboardActions();
     layoutButton.disabled = false;
   }
+}
+
+imageButton.addEventListener("click", () => generateImages("final"));
+storyboardRoughButton.addEventListener("click", () => generateImages("rough"));
+storyboardFinalButton.addEventListener("click", () => {
+  if (storyboardFinalButton.disabled) return;
+  setStep("generate");
+  imageButton.click();
 });
 
 rewriteDialogueButton.addEventListener("click", async () => {
@@ -1021,6 +1481,57 @@ async function loadSettings() {
   fillSettingsForm(currentSettings);
   return currentSettings;
 }
+
+function showIntegrationStatus(data) {
+  const target = document.querySelector("#integration-status");
+  target.replaceChildren();
+  const ollama = document.createElement("article");
+  ollama.className = `integration-result ${data.ollama.status === "ready" ? "ready" : "problem"}`;
+  const ollamaTitle = document.createElement("strong");
+  ollamaTitle.textContent = data.ollama.status === "ready" ? "Ollama：接続済み" : "Ollama：要確認";
+  ollama.append(ollamaTitle);
+  Object.entries(data.ollama.required_models || {}).forEach(([model, ready]) => {
+    const line = document.createElement("p");
+    line.textContent = `${ready ? "✓" : "×"} ${model}${ready ? " 利用可能" : " 未導入"}`;
+    ollama.append(line);
+  });
+  if (data.ollama.error) {
+    const error = document.createElement("p");
+    error.textContent = data.ollama.error;
+    ollama.append(error);
+  }
+
+  const image = document.createElement("article");
+  image.className = `integration-result ${data.image_generation.ready ? "ready" : "problem"}`;
+  const imageTitle = document.createElement("strong");
+  imageTitle.textContent = data.image_generation.ready ? "画像生成：準備完了" : "画像生成：要確認";
+  image.append(imageTitle);
+  const imageSource = document.createElement("p");
+  imageSource.textContent = `モデル種別: ${data.image_generation.model_source}／LoRA: ${data.image_generation.lora_status}`;
+  image.append(imageSource);
+  (data.image_generation.errors || []).forEach(message => {
+    const error = document.createElement("p");
+    error.textContent = message;
+    image.append(error);
+  });
+  target.append(ollama, image);
+}
+
+document.querySelector("#integration-check-button").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  const target = document.querySelector("#integration-status");
+  button.disabled = true;
+  target.textContent = "ローカル設定を確認しています…";
+  try {
+    const response = await fetch(`${API}/api/integrations/status`);
+    if (!response.ok) throw new Error(await response.text());
+    showIntegrationStatus(await response.json());
+  } catch (error) {
+    target.textContent = `診断に失敗しました: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 settingsButton.addEventListener("click", async () => {
   try {
