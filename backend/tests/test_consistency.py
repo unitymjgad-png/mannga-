@@ -34,7 +34,7 @@ def test_character_block_puts_must_keep_first_and_splits_negative():
     block = build_character_block(_scenario()["character_designs"][0])
     # 髪型タグは重み付きで先頭へ寄せる（コマごとの髪型の揺れ対策）
     assert block["prompt_block"].startswith(
-        "1girl, Hero, (short black hair:1.15), red ribbon, round glasses")
+        "1girl, Hero, (short black hair:1.25), red ribbon, round glasses")
     assert block["negative_block"] == "long hair, hat"
     assert block["reference_image"] == "refs/hero.png"
 
@@ -151,7 +151,7 @@ def test_character_block_weights_hair_tag_first():
         "must_keep": "white sweater, long straight black hair",
     })
     prompt = block["prompt_block"]
-    assert "(long straight black hair:1.15)" in prompt
+    assert "(long straight black hair:1.25)" in prompt
     assert prompt.index("hair") < prompt.index("white sweater")
 
 
@@ -163,7 +163,7 @@ def test_character_block_does_not_span_sentences():
         "must_keep": "Dark brown medium hair, grey knit sweater",
     })
     assert "shoes. Natural" not in block["prompt_block"]
-    assert "(Dark brown medium hair:1.15)" in block["prompt_block"]
+    assert "(Dark brown medium hair:1.25)" in block["prompt_block"]
 
 
 def test_monochrome_tone_text_converts_hair_color_to_tone():
