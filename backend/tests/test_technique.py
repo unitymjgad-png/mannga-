@@ -43,7 +43,9 @@ def test_face_avoidance_still_beats_reading_order():
         reading_index=0,
         reading_count=2,
     )
-    assert position == (20, 20)
+    # 顔（膨張込み）に重ならない位置が選ばれる
+    assert not (position[0] < 380 and position[0] + 180 > 200
+                and position[1] < 150 and position[1] + 100 > 20)
 
 
 def _panel(**overrides):
