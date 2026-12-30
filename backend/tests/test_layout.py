@@ -540,3 +540,41 @@ def test_weighted_frames_same_row_widths():
     assert weighted[0].width > weighted[1].width
     # 右から左の読み順を保つ（先のコマが右）
     assert weighted[0].x > weighted[1].x
+
+
+def test_dialogue_weight_grows_with_text_length():
+    from backend.app.layout import dialogue_weight
+    short = {"dialogue": [{"speaker": "A", "text": "うん"}]}
+    long_text = "あ" * 80
+    long_panel = {"dialogue": [{"speaker": "A", "text": long_text}]}
+    assert dialogue_weight(short) == 1.0
+    assert dialogue_weight(long_panel) > 1.4
+    assert dialogue_weight({"dialogue": [{"text": "あ" * 300}]}) == 1.6
+
+
+def test_weighted_frames_long_dialogue_panel_grows():
+    from backend.app.layout import TEMPLATES, weighted_frames
+    frames = TEMPLATES["dynamic-6"]
+    long_text = "これは長めの説明セリフです。" * 6
+    panels = [
+        {"size": "normal", "dialogue": [{"speaker": "A", "text": long_text}]},
+        {"size": "normal", "dialogue": [{"speaker": "B", "text": "うん"}]},
+    ] + [{"size": "normal"}] * 4
+    weighted = weighted_frames(frames, panels)
+    # 同じ段で長文コマの方が短文コマより広く、面積も大きい
+    assert weighted[0].width > weighted[1].width
+    assert weighted[0].width * weighted[0].height > \
+        weighted[1].width * weighted[1].height
+    for frame in weighted:
+        assert 0 <= frame.x and frame.x + frame.width <= 1200
+        assert 0 <= frame.y and frame.y + frame.height <= 1600
+
+
+def test_bubble_autosizing_long_text_keeps_readable_font():
+    from backend.app.lettering import _bubble_box_size
+    short_w, short_h, short_font, _, _ = _bubble_box_size("うん", 540, 480, "normal")
+    long_text = "あの日の約束を覚えている？あれから十年経ったけれど、私はずっと忘れていなかったんだ。"
+    long_w, long_h, long_font, _, _ = _bubble_box_size(long_text, 540, 480, "normal")
+    assert long_w * long_h > short_w * short_h
+    assert long_font >= 16
+    assert long_w <= int(540 * 0.78) + 1
