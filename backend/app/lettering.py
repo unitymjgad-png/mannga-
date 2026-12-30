@@ -698,3 +698,57 @@ def audit_split_faces(face_boxes, expected_count: int = 0, frame_width: int = 0)
                 })
                 return warnings
     return warnings
+
+
+def audit_split_screen(image) -> list:
+    """コマ内分割画面（縦/横の仕切り線で2画面化）の幾何判定。
+
+    中央付近を端から端まで貫く細い暗線を探す。窓枠や背景の縦線を
+    誤検出しないよう、線の両側で明度が大きく違うことと、線が
+    ほぼ全長にわたって暗いことを条件にする。
+    """
+    try:
+        gray = image.convert("L")
+    except Exception:
+        return []
+    width, height = gray.size
+    if width < 64 or height < 64:
+        return []
+    # 判定用に縮小して走査コストを抑える
+    scale = 256 / max(width, height)
+    small = gray.resize((max(8, int(width * scale)), max(8, int(height * scale))))
+    sw, sh = small.size
+    pixels = small.load()
+
+    def column_mean(x, y0=0, y1=None):
+        y1 = sh if y1 is None else y1
+        return sum(pixels[x, y] for y in range(y0, y1)) / max(1, y1 - y0)
+
+    def row_mean(y, x0=0, x1=None):
+        x1 = sw if x1 is None else x1
+        return sum(pixels[x, y] for x in range(x0, x1)) / max(1, x1 - x0)
+
+    # 縦の仕切り: 中央35〜65%の列で、暗く、両側が明るい列を探す
+    for x in range(int(sw * 0.35), int(sw * 0.65)):
+        dark_ratio = sum(1 for y in range(sh) if pixels[x, y] < 80) / sh
+        if dark_ratio < 0.85:
+            continue
+        left = column_mean(max(0, x - 6))
+        right = column_mean(min(sw - 1, x + 6))
+        if left > 110 and right > 110:
+            return [{
+                "code": "split_screen",
+                "message": "コマが縦の仕切り線で分割画面化している疑いがあります（再生成推奨）",
+            }]
+    for y in range(int(sh * 0.35), int(sh * 0.65)):
+        dark_ratio = sum(1 for x in range(sw) if pixels[x, y] < 80) / sw
+        if dark_ratio < 0.85:
+            continue
+        top = row_mean(max(0, y - 6))
+        bottom = row_mean(min(sh - 1, y + 6))
+        if top > 110 and bottom > 110:
+            return [{
+                "code": "split_screen",
+                "message": "コマが横の仕切り線で分割画面化している疑いがあります（再生成推奨）",
+            }]
+    return []
