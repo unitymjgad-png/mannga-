@@ -23,7 +23,7 @@ def _scenario(dialogue=True, sfx="ドン"):
             "draft_dialogue": (
                 [{"speaker": "主人公", "text": "セリフ{}".format(i),
                   "bubble": "normal"}] if dialogue else []),
-            "dialogue": [], "sfx": sfx,
+            "dialogue": [], "sfx": sfx if i == 0 else "",
         })
     return {"title": "テスト", "pages": [{"panels": panels}],
             "character_designs": [{"name": "主人公"}]}
