@@ -379,8 +379,8 @@ def get_director_plan(synopsis: str = "", page_count: int = 1):
 
 @app.post("/api/works/{work_id}/images/generate")
 def generate_panel_images(work_id: str, seed: int = 2026, stage: str = "final"):
-    if stage not in {"rough", "final"}:
-        raise HTTPException(status_code=422, detail="stageはroughまたはfinalにしてください")
+    if stage not in {"rough", "draft", "line", "final"}:
+        raise HTTPException(status_code=422, detail="stageはrough/draft/line/finalにしてください")
     work = database.get_work(work_id)
     if not work or not work.get("scenario_json"):
         raise HTTPException(status_code=404, detail="Work or scenario not found")
