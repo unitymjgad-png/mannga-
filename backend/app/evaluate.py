@@ -45,6 +45,61 @@ DEFAULT_THRESHOLDS = {
 }
 
 
+# 理由文に現れたら、その項目の上限を強制するキーワード。
+# VLMが「髪型が変わっている」と書きながら顔の一貫性90点を付けるような
+# 理由と点数の矛盾を、コード側で止めるための仕組み。
+REASON_CAPS = {
+    "顔の一貫性": [
+        (("髪型が変わ", "髪色が変わ", "服装が変わ", "別人に見える", "同一人物に見えない"), 59),
+        (("髪型にばらつき", "服装にばらつき", "顔立ちが少し違う"), 69),
+    ],
+    "手・体の崩れ": [
+        (("指が6本", "指が融合", "関節が逆", "手が崩れ", "腕が3本"), 49),
+        (("手が不自然", "指の形が曖昧"), 69),
+    ],
+    "吹き出しの被り": [
+        (("顔に重な", "顔を隠", "目を隠"), 49),
+        (("吹き出しが被", "文字が読みにくい"), 69),
+    ],
+    "読み順": [
+        (("別の人物を指", "しっぽが交差", "順序が分からない"), 69),
+        (("視線が逆", "流れが悪い"), 79),
+    ],
+    "話のつながり": [
+        (("セリフがない", "結末が分からない", "動機が分からない"), 59),
+        (("つながりが弱い", "説明不足"), 69),
+    ],
+}
+
+# 全項目が同点で高得点のときは、VLMが個別に見ていない疑いが強い。
+# 実機で全項目90点でも目視ではキャラが変わっていたため、減点して信頼度を下げる。
+UNIFORM_HIGH_MIN = 80
+UNIFORM_PENALTY = 15
+
+
+def apply_score_caps(scores: dict, reasons: dict = None, detail: str = "") -> Tuple[Dict, list]:
+    """理由文と矛盾する高得点に上限をかけ、(調整後スコア, 適用した上限の一覧)を返す。"""
+    adjusted = dict(scores)
+    caps = []
+    reasons = reasons or {}
+    for key in SCORE_KEYS:
+        text = "{} {}".format(reasons.get(key, ""), detail)
+        for keywords, cap in REASON_CAPS.get(key, []):
+            hit = next((word for word in keywords if word in text), None)
+            if hit and adjusted.get(key, 0) > cap:
+                caps.append({"key": key, "cap": cap, "reason": hit,
+                             "before": adjusted[key]})
+                adjusted[key] = cap
+                break
+    values = [adjusted.get(key) for key in SCORE_KEYS]
+    if len(set(values)) == 1 and values[0] is not None and values[0] >= UNIFORM_HIGH_MIN:
+        for key in SCORE_KEYS:
+            adjusted[key] = max(0, adjusted[key] - UNIFORM_PENALTY)
+        caps.append({"key": "全項目", "cap": values[0] - UNIFORM_PENALTY,
+                     "reason": "全項目同点の高得点は個別評価の疑い", "before": values[0]})
+    return adjusted, caps
+
+
 def failed_keys(scores: dict, thresholds: dict = None) -> list:
     """しきい値未満の項目名を返す。修正ループの振り分けに使う。"""
     limits = thresholds or DEFAULT_THRESHOLDS
@@ -118,9 +173,15 @@ def evaluate_page(
         "一つのコマ内に複数の場面・分割画面・コマ枠がある場合、または絵に文字や吹き出しが描き込まれている場合は不合格です。\n"
         "吹き出しとセリフはアプリが後から合成するため、絵に描き込まれた文字・吹き出しだけを不合格にしてください。\n"
         "さらにdetailに日本語で短く理由を書き、failed_panelsに品質基準未満または上記条件に違反したコマ番号をすべて書いてください。\n"
+        "reasonsには項目ごとに減点理由を必ず書いてください。問題がなければ「問題なし」と書いてください。"
+        "髪型・髪色・服装がコマ間で変わっている場合は顔の一貫性を59以下にしてください。"
+        "コマ画像が枠を埋めず白い帯が残っている、人物が二重に描かれている、絵に文字が描き込まれている場合は、"
+        "該当コマをfailed_panelsに入れてください。全項目を同じ点数にしないでください。\n"
         "failed_panelsの番号はシナリオのpanels配列順で、1から始まります。不合格がなければ空配列にしてください。\n"
         "形式例: "
         '{"顔の一貫性":75,"手・体の崩れ":80,"吹き出しの被り":90,"読み順":95,"話のつながり":70,'
+        '"reasons":{"顔の一貫性":"髪型にばらつき","手・体の崩れ":"問題なし","吹き出しの被り":"問題なし",'
+        '"読み順":"問題なし","話のつながり":"説明不足"},'
         '"detail":"日本語の理由","failed_panels":[1]}'
     )
     if scenario:
@@ -165,12 +226,21 @@ def evaluate_page(
             else:
                 raise ValueError("failed_panelsに整数以外が含まれています")
         parsed["failed_panels"] = normalized_failures
+        raw_reasons = parsed.get("reasons")
+        reasons = {}
+        if isinstance(raw_reasons, dict):
+            reasons = {key: str(raw_reasons.get(key, "")) for key in SCORE_KEYS}
+        detail = str(parsed.get("detail", ""))
+        adjusted, caps = apply_score_caps(scores, reasons, detail)
         return {
-            "scores": scores,
-            "detail": str(parsed.get("detail", "")),
+            "scores": adjusted,
+            "raw_scores": scores,
+            "reasons": reasons,
+            "score_caps": caps,
+            "detail": detail,
             "failed_panels": parsed["failed_panels"],
-            "failed_keys": failed_keys(scores),
-            "repair_actions": repair_actions(scores),
+            "failed_keys": failed_keys(adjusted),
+            "repair_actions": repair_actions(adjusted),
         }, None
     except requests.RequestException as error:
         return None, "Qwen2.5-VL接続エラー: {}".format(error)
