@@ -361,6 +361,9 @@ def draw_dialogue(
                 bubble == "shout",
                 reading_index=len(occupied),
                 reading_count=dialogue_count,
+                speaker_face=_face_target(
+                    item.get("speaker", ""), character_names, faces, dialogue_index
+                ) if bubble == "normal" else None,
             )
         box = (box_x, box_y, box_x + box_width, box_y + box_height)
         if bubble == "monologue":
@@ -394,6 +397,7 @@ def draw_dialogue(
             )
             text_x -= cell + 4
         occupied.append(box)
+    return occupied
 
 
 def choose_dialogue_position(
@@ -405,6 +409,7 @@ def choose_dialogue_position(
     allow_overflow: bool = False,
     reading_index: int = 0,
     reading_count: int = 1,
+    speaker_face: Optional[Tuple[int, int, int, int]] = None,
 ) -> Tuple[int, int]:
     """吹き出し位置を選ぶ。
 
@@ -452,10 +457,42 @@ def choose_dialogue_position(
             min(box_y + box_height, other[3]) - max(box_y, other[1]),
         )
 
+    def _segment_crosses_box(p1, p2, box) -> bool:
+        # 線分と矩形の交差（端点が矩形内、または辺と交わる）
+        def inside(pt):
+            return box[0] <= pt[0] <= box[2] and box[1] <= pt[1] <= box[3]
+        if inside(p1) or inside(p2):
+            return True
+        def ccw(a, b, c):
+            return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
+        corners = [(box[0],box[1]),(box[2],box[1]),(box[2],box[3]),(box[0],box[3])]
+        for i in range(4):
+            a, b = corners[i], corners[(i+1) % 4]
+            if ccw(p1,p2,a)*ccw(p1,p2,b) < 0 and ccw(a,b,p1)*ccw(a,b,p2) < 0:
+                return True
+        return False
+
     def position_score(position: Tuple[int, int]) -> float:
         overlap = sum(overlap_area(position, face) * 2 for face in faces) + sum(
             overlap_area(position, box) * 3 for box in occupied
         )
+        if speaker_face is not None:
+            # しっぽ（吹き出し中心→話者の顔）が他の顔・既存吹き出しを
+            # 横切ると誰のセリフか分からなくなるため重く罰する。
+            # 話者と同じ側に置く配置が自然に選ばれる。
+            center = (position[0] + box_width // 2, position[1] + box_height // 2)
+            face_center = ((speaker_face[0]+speaker_face[2])//2,
+                           (speaker_face[1]+speaker_face[3])//2)
+            blockers = [f for f in faces if f != speaker_face] + occupied
+            crossing = sum(1 for b in blockers
+                           if _segment_crosses_box(center, face_center, b))
+            overlap += crossing * box_width * box_height
+            # 話者と反対側に置くとしっぽが長く交差しやすい
+            frame_center_x = x + width / 2
+            if (center[0] - frame_center_x) * (face_center[0] - frame_center_x) < 0:
+                overlap += box_width * box_height // 4
+            # しっぽは短いほど読みやすい。話者から横に離れるほど罰する
+            overlap += abs(center[0] - face_center[0]) * box_height // 2
         # 顔回避（面積）より弱く、読み順の崩れを罰する
         # 縦の順番（段）が崩れると読み順が迷うため、縦ずれを重く罰する
         order_distance = abs(position[0] - ideal_x) + abs(position[1] - ideal_y) * 2
@@ -518,16 +555,34 @@ def detect_face_boxes(image: Image.Image) -> list:
     return boxes
 
 
+def sfx_font_size(sfx: str, frame_width: int, frame_height: int) -> int:
+    """オノマトペの大きさ＝音量。強い音ほど大きく、長い語は収まるよう縮める。"""
+    text = (sfx or "").strip()
+    intensity = 0
+    if any(mark in text for mark in ("!", "！")):
+        intensity += 2
+    if "ー" in text or "ッ" in text or "っ" in text:
+        intensity += 1
+    if len(set(text)) == 1 and len(text) >= 2:
+        intensity += 1
+    size = 40 + intensity * 10
+    # コマ幅の7割に収まる上限（1文字あたり約0.95em）
+    if text:
+        size = min(size, max(28, int(frame_width * 0.7 / (0.95 * len(text)))))
+    return max(28, min(size, 84))
+
+
 def draw_sfx(
     draw: ImageDraw.ImageDraw,
     frame: Tuple[int, int, int, int],
     sfx: str,
     position: Tuple[object, object] = (None, None),
+    avoid_boxes: Iterable[Tuple[int, int, int, int]] = (),
 ) -> None:
     if not sfx:
         return
     x, y, width, height = frame
-    font = load_font(46, bold=True)
+    font = load_font(sfx_font_size(sfx, width, height), bold=True)
     bbox = draw.textbbox((0, 0), sfx, font=font)
     text_width = bbox[2] - bbox[0]
     text_height = bbox[3] - bbox[1]
@@ -535,13 +590,33 @@ def draw_sfx(
         text_x = int(x + float(position[0]) * width - text_width / 2)
         text_y = int(y + float(position[1]) * height - text_height / 2)
     else:
-        text_x = x + width - text_width - 30
-        text_y = y + height - text_height - 30
+        # 顔・吹き出しを避けつつ、音源に近い下部を優先する候補配置
+        candidates = [
+            (x + width - text_width - 24, y + height - text_height - 24),
+            (x + 24, y + height - text_height - 24),
+            (x + width - text_width - 24, y + 24),
+            (x + 24, y + 24),
+            (x + (width - text_width) // 2, y + height - text_height - 24),
+        ]
+        avoid = list(avoid_boxes)
+
+        def overlap(position):
+            px, py = position
+            return sum(
+                max(0, min(px + text_width, b[2]) - max(px, b[0]))
+                * max(0, min(py + text_height, b[3]) - max(py, b[1]))
+                for b in avoid
+            )
+
+        text_x, text_y = min(
+            enumerate(candidates),
+            key=lambda item: (overlap(item[1]), item[0]),
+        )[1]
     draw.text(
         (text_x, text_y),
         sfx,
         font=font,
         fill="#d52b32",
-        stroke_width=2,
+        stroke_width=3,
         stroke_fill="white",
     )
