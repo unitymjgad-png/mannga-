@@ -52,7 +52,9 @@ def test_panel_prompt_blocks_include_style_and_references():
     blocks = panel_prompt_blocks(panel, bible)
     assert "monochrome manga, screentone" in blocks["positive_blocks"]
     assert blocks["reference_images"] == ["refs/hero.png"]
-    assert blocks["negative_blocks"] == ["long hair, hat"]
+    assert blocks["negative_blocks"][0] == "long hair, hat"
+    # 黒髪キャラ単独コマでは反対明度（明るい髪）もネガティブに入る。
+    assert "white hair" in blocks["negative_blocks"][-1]
 
 
 def test_seed_is_deterministic_and_variant_dependent():
@@ -177,3 +179,29 @@ def test_monochrome_tone_text_converts_hair_color_to_tone():
     assert monochrome_tone_text("light blue sweater") == "light-toned sweater"
     # 色名でない語は変えない
     assert monochrome_tone_text("long straight hair") == "long straight hair"
+
+
+def test_hair_tone_of_color_and_tone_names():
+    from backend.app.consistency import hair_tone_of
+    assert hair_tone_of("Bright pink long hair") == "light"
+    assert hair_tone_of("(light-toned long hair:1.25)") == "light"
+    assert hair_tone_of("dark brown medium hair") == "dark"
+    assert hair_tone_of("long hair") == ""
+
+
+def test_panel_blocks_opposite_hair_negative_single_tone_only():
+    from backend.app.consistency import build_story_bible, panel_prompt_blocks
+    scenario = {"character_designs": [
+        {"name": "美咲", "name_en": "Misaki",
+         "design": "Bright pink long hair, long skirt",
+         "must_keep": "Bright pink long hair, long skirt"},
+        {"name": "春樹", "name_en": "Haruki",
+         "design": "Dark brown medium hair, khaki pants",
+         "must_keep": "Dark brown medium hair, khaki pants"},
+    ]}
+    bible = build_story_bible(scenario)
+    solo = panel_prompt_blocks({"characters": ["美咲"]}, bible)
+    assert any("dark hair" in n for n in solo["negative_blocks"])
+    both = panel_prompt_blocks({"characters": ["美咲", "春樹"]}, bible)
+    assert not any("dark hair" in n or "white hair" in n
+                   for n in both["negative_blocks"])
