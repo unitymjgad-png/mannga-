@@ -91,3 +91,17 @@ def test_split_screen_divider_detected_and_normal_panel_not_flagged():
     draw.ellipse([150, 80, 360, 320], outline="black", width=4)
     draw.rectangle([0, 420, 512, 512], fill=(200, 200, 200))
     assert audit_split_screen(normal) == []
+
+
+def test_bubble_font_floor_and_metrics():
+    from backend.app.lettering import _bubble_box_size, bubble_metrics
+    long_text = "あ" * 80
+    _w, _h, font_size, _f, _t = _bubble_box_size(long_text, 400, 500, "normal")
+    assert font_size >= 16
+    metrics = bubble_metrics(
+        [{"text": long_text, "bubble": "normal"}], 400, 500)
+    assert metrics["min_font_size"] >= 16
+    assert metrics["occupancy"] > 0
+    short = bubble_metrics([{"text": "うん", "bubble": "normal"}], 540, 730)
+    assert short["overcrowded"] is False
+    assert short["min_font_size"] == 22
