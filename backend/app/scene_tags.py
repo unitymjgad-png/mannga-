@@ -13,6 +13,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "medium",
         "max_dialogues": 2,
         "pacing": "calm",
+        "expression_level": 0,
+        "face_closeup": False,
     },
     "daily": {
         "label": "日常",
@@ -20,6 +22,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "small",
         "max_dialogues": 2,
         "pacing": "calm",
+        "expression_level": 0,
+        "face_closeup": False,
     },
     "approach": {
         "label": "接近",
@@ -27,6 +31,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "medium",
         "max_dialogues": 2,
         "pacing": "rising",
+        "expression_level": 1,
+        "face_closeup": False,
     },
     "tension": {
         "label": "緊張",
@@ -34,6 +40,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "medium",
         "max_dialogues": 1,
         "pacing": "rising",
+        "expression_level": 2,
+        "face_closeup": True,
     },
     "climax": {
         "label": "山場",
@@ -41,6 +49,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "large",
         "max_dialogues": 1,
         "pacing": "peak",
+        "expression_level": 3,
+        "face_closeup": True,
     },
     "afterglow": {
         "label": "余韻",
@@ -48,6 +58,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "medium",
         "max_dialogues": 1,
         "pacing": "calm",
+        "expression_level": 1,
+        "face_closeup": False,
     },
     "transition": {
         "label": "転換",
@@ -55,6 +67,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "small",
         "max_dialogues": 1,
         "pacing": "calm",
+        "expression_level": 0,
+        "face_closeup": False,
     },
     "silent_beat": {
         "label": "間",
@@ -62,6 +76,8 @@ SCENE_TAGS: Dict[str, Dict] = {
         "size": "small",
         "max_dialogues": 0,
         "pacing": "calm",
+        "expression_level": 1,
+        "face_closeup": False,
     },
 }
 
@@ -105,6 +121,14 @@ def check_scene_tags(panels: List[Dict]) -> List[Dict]:
                 "code": "climax_not_large",
                 "message": "コマ{}は山場タグなのにコマが大きくありません".format(index),
             })
+    tags = [str(p.get("scene_tag") or "") for p in panels]
+    if "climax" in tags and not any(
+            SCENE_TAGS.get(t, {}).get("face_closeup") for t in tags):
+        warnings.append({
+            "panel": None,
+            "code": "no_face_closeup",
+            "message": "山場があるのに顔アップのコマがありません（表情の見せ場を1コマ入れる推奨）",
+        })
     if silent_count > 1:
         warnings.append({
             "panel": None,
@@ -112,3 +136,27 @@ def check_scene_tags(panels: List[Dict]) -> List[Dict]:
             "message": "間のコマが{}件あります（1ページ1件まで推奨）".format(silent_count),
         })
     return warnings
+
+
+# 表情の強さ（穏やか→高揚）。成人同士の合意ある関係前提で、
+# 表情・視線・頬の陰影という構造として扱う（モノクロ前提）。
+EXPRESSION_LEVELS = {
+    0: "calm gentle expression, relaxed eyes",
+    1: "soft warm expression, gentle gaze, slight smile",
+    2: "emotional expression, intense gaze, flushed cheeks rendered as screentone shading, parted lips",
+    3: "overwhelmed emotional expression, teary shining eyes, deep blush as screentone, trembling lips, face close-up",
+}
+
+
+def expression_prompt(panel: Dict) -> str:
+    """コマの表情指示。panel.expression_level があれば優先、なければ場面タグから。"""
+    level = panel.get("expression_level")
+    if level is None:
+        level = scene_tag_spec(panel.get("scene_tag", "")).get("expression_level")
+    if level is None:
+        return ""
+    try:
+        level = max(0, min(3, int(level)))
+    except (TypeError, ValueError):
+        return ""
+    return EXPRESSION_LEVELS[level]
