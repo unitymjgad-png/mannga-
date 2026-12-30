@@ -46,6 +46,8 @@ class CharacterDesign(BaseModel):
     name: str
     name_en: str
     design: str
+    must_keep: str = ""
+    must_avoid: str = ""
 
 
 class Panel(BaseModel):
