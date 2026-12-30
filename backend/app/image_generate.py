@@ -754,6 +754,55 @@ def reference_image_for_panel(panel: dict, scenario: dict, output_dir, environ=N
     return None
 
 
+def reference_images_for_panel(panel: dict, scenario: dict, output_dir):
+    """コマ登場キャラ全員分の設定画パス（登場順）。見つからないキャラは除く。"""
+    characters = [str(c).strip() for c in (panel.get("characters") or []) if str(c).strip()]
+    designs = {}
+    for design in (scenario or {}).get("character_designs") or []:
+        if isinstance(design, dict) and design.get("name"):
+            designs[str(design["name"])] = design
+    paths = []
+    for name in characters:
+        design = designs.get(name) or {}
+        for candidate in (design.get("reference_image"),
+                          str(Path(output_dir) / "reference-{}.png".format(name))):
+            if candidate and Path(str(candidate)).expanduser().is_file():
+                paths.append(str(Path(str(candidate)).expanduser()))
+                break
+    return paths
+
+
+def composite_reference_images(images):
+    """複数キャラの設定画を横並び1枚に合成する。
+
+    複数キャラコマでIP-Adapterを切ると髪型が揺れる。単一参照を渡すと
+    顔タイル化・混線する。全員分を横並びにした参照を弱いscaleで渡すと、
+    両方の特徴が埋め込みに入り、構図の引っ張りも抑えられる想定。
+    """
+    from PIL import Image as PILImage
+    crops = [crop_reference_image(img.convert("RGB")) for img in images]
+    if len(crops) == 1:
+        return crops[0]
+    side = 512
+    canvas = PILImage.new("RGB", (side * len(crops), side), "white")
+    for index, crop in enumerate(crops):
+        canvas.paste(crop.resize((side, side)), (index * side, 0))
+    return canvas
+
+
+def multi_reference_scale(environ, base_scale: float) -> float:
+    """複数キャラ参照時のscale。既定は単独の半分（上限0.35）。"""
+    raw = str((environ or {}).get("MANGA_IP_ADAPTER_MULTI_SCALE", "") or "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = -1.0
+        if 0.0 <= value <= 1.0:
+            return value
+    return min(0.35, base_scale * 0.5)
+
+
 def build_reference_prompt(design: dict) -> str:
     """設定画（参照画像）生成用プロンプト。全身・正面・無地背景で固定要素を写す。"""
     body = str(design.get("design", "") or "").strip()
@@ -951,19 +1000,32 @@ def generate_panel_images(
             prev_image = previous_stage_image(output_dir, panel_number, stage)
             reference_path = None
             reference_kwargs = {}
-            # 複数キャラのコマに単一参照を渡すと顔タイル化・混線が起きるため、
-            # IP-Adapter参照は単独キャラのコマだけに効かせる（実機で確認）。
-            # 接続済みパイプラインは毎回image_embedsが必須なので、
-            # 複数キャラでは白画像＋scale 0で無効化する。
+            # 単独キャラは設定画を通常scaleで参照する。複数キャラは全員分の
+            # 設定画を横並び合成し、弱いscaleで渡す（単一参照は顔タイル化・
+            # 混線、無効化は髪型の揺れが主因だった）。全員分の参照が揃わない
+            # 場合は混線を避けて無効化する。接続済みパイプラインは毎回
+            # image_embedsが必須なので、無効時は白画像＋scale 0。
             if ip_config is not None:
                 from PIL import Image as PILImage
                 char_count = len(panel.get("characters") or [])
-                reference_path = reference_image_for_panel(
-                    panel, scenario, output_dir, environ)
-                if reference_path and char_count <= 1:
-                    reference_kwargs["ip_adapter_image"] = crop_reference_image(
-                        PILImage.open(reference_path).convert("RGB"))
-                    scale = ip_config["scale"]
+                reference_paths = reference_images_for_panel(
+                    panel, scenario, output_dir)
+                if char_count <= 1:
+                    reference_path = reference_image_for_panel(
+                        panel, scenario, output_dir, environ)
+                    if reference_path:
+                        reference_kwargs["ip_adapter_image"] = crop_reference_image(
+                            PILImage.open(reference_path).convert("RGB"))
+                        scale = ip_config["scale"]
+                    else:
+                        reference_kwargs["ip_adapter_image"] = PILImage.new(
+                            "RGB", (512, 512), "white")
+                        scale = 0.0
+                elif len(reference_paths) >= char_count:
+                    reference_kwargs["ip_adapter_image"] = composite_reference_images(
+                        [PILImage.open(p) for p in reference_paths])
+                    scale = multi_reference_scale(environ, ip_config["scale"])
+                    reference_path = "+".join(reference_paths)
                 else:
                     reference_kwargs["ip_adapter_image"] = PILImage.new(
                         "RGB", (512, 512), "white")
