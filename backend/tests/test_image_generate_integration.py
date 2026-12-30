@@ -333,3 +333,19 @@ def test_generate_reference_images_saves_per_character(tmp_path, monkeypatch):
     assert names == ["美咲", "健太"]
     assert (tmp_path / "reference-美咲.png").is_file()
     assert (tmp_path / "reference-健太.png").is_file()
+
+
+def test_crop_reference_image_face_upper_body():
+    from PIL import Image as PILImage
+    from backend.app.image_generate import crop_reference_image
+    cropped = crop_reference_image(PILImage.new("RGB", (832, 1216), "white"))
+    assert cropped.size[0] == cropped.size[1]
+    assert cropped.size[0] <= 832
+
+
+def test_reference_prompt_finished_clothed():
+    from backend.app.image_generate import REFERENCE_NEGATIVE, build_reference_prompt
+    prompt = build_reference_prompt({"design": "long hair", "must_keep": "long hair"})
+    assert "fully clothed" in prompt
+    assert "clean finished line art" in prompt
+    assert "sketch" in REFERENCE_NEGATIVE
