@@ -66,6 +66,9 @@ class Panel(BaseModel):
         "detail",
     ] = "medium_shot"
     effect: Literal["none", "breakout", "bleed"] = "none"
+    # 場面転換の記号: none=通常, scene_change=場所が変わる, time_skip=時間経過,
+    # flashback=回想。転換コマは引き・空コマで読者に切り替わりを伝える。
+    transition: Literal["none", "scene_change", "time_skip", "flashback"] = "none"
     draft_dialogue: List[Dialogue] = Field(default_factory=list)
     dialogue: List[Dialogue] = Field(default_factory=list)
     dialogue_manual: bool = False
