@@ -34,7 +34,7 @@ def test_scene_tag_spec_and_warnings():
 
 def test_previous_stage_image(tmp_path):
     from backend.app.image_generate import STAGE_CONFIG, previous_stage_image
-    assert STAGE_CONFIG["draft"]["strength"] == 0.65
+    assert STAGE_CONFIG["draft"]["strength"] == 0.75
     assert previous_stage_image(tmp_path, 1, "rough") is None
     assert previous_stage_image(tmp_path, 1, "draft") is None
     (tmp_path / "panel-1-rough.png").write_bytes(b"x")
