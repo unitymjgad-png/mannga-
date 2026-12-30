@@ -284,7 +284,13 @@ def translate_work_for_images(
     )
     ollama_url = ollama_url or os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
     model = model or os.getenv("OLLAMA_MODEL", "qwen3:14b")
-    translated = _request_translation_json(prompt, ollama_url, model)
+    # LLM英訳はコマ数を落とすことがある。件数が合うまで最大3回まで再試行する。
+    translated = {}
+    for _attempt in range(3):
+        translated = _request_translation_json(prompt, ollama_url, model)
+        panels_check = translated.get("panels")
+        if isinstance(panels_check, list) and len(panels_check) == len(all_panels):
+            break
 
     returned_cast = translated.get("cast", [])
     panel_descriptions = translated.get("panels")
