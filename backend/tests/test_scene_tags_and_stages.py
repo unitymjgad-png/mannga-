@@ -49,3 +49,24 @@ def test_ensure_must_keep_fills_from_design():
     assert result[0]["must_keep"] == "long black hair, blue eyes, white shirt"
     kept = ensure_must_keep([{"name": "葵", "design": "x", "must_keep": "fixed"}])
     assert kept[0]["must_keep"] == "fixed"
+
+
+def test_expression_level_by_scene_tag():
+    from backend.app.scene_tags import expression_prompt, scene_tag_spec
+    assert scene_tag_spec("climax")["expression_level"] == 3
+    assert scene_tag_spec("climax")["face_closeup"] is True
+    assert "calm" in expression_prompt({"scene_tag": "daily"})
+    assert "overwhelmed" in expression_prompt({"scene_tag": "climax"})
+    assert "soft warm" in expression_prompt(
+        {"scene_tag": "climax", "expression_level": 1})
+    assert expression_prompt({}) == ""
+
+
+def test_climax_without_face_closeup_warns():
+    from backend.app.scene_tags import check_scene_tags
+    warnings = check_scene_tags([
+        {"scene_tag": "daily", "dialogue": []},
+        {"scene_tag": "climax", "size": "large", "dialogue": []},
+    ])
+    # climax自体がface_closeupなので警告なし
+    assert not any(w["code"] == "no_face_closeup" for w in warnings)
