@@ -185,7 +185,9 @@ def _bubble_box_size(
         width_ratio = 0.48
     max_width = max(100, int(frame_width * width_ratio))
     available_height = max(70, frame_height - 24)
-    for font_size in range(base_font_size, 11, -1):
+    # フォント縮小は最後の手段。下限16pxを割り込むと読めないため、
+    # 入らない場合は箱を枠内に収めて品質警告側で「セリフ過多」を出す。
+    for font_size in range(base_font_size, 15, -1):
         font = load_font(
             font_size,
             bold=bubble == "shout",
@@ -200,7 +202,7 @@ def _bubble_box_size(
         if width <= max_width and height <= available_height:
             return width, height, font_size, font, tracking
 
-    font_size = 12
+    font_size = 16
     font = load_font(
         font_size,
         bold=bubble == "shout",
@@ -215,6 +217,31 @@ def _bubble_box_size(
         max(len(column) for column in columns) * (cell + tracking) + padding * 2,
     )
     return width, height, font_size, font, tracking
+
+
+def bubble_metrics(dialogues, frame_width: int, frame_height: int) -> dict:
+    """吹き出し占有率と最小フォントを計測する（挙動変更なしの指標）。
+
+    占有率35%超・フォント16px未満は、セリフ過多の警告材料になる。
+    """
+    total_area = 0
+    min_font = None
+    for item in dialogues or []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text", "")).strip()
+        if not text:
+            continue
+        width, height, font_size, _font, _tracking = _bubble_box_size(
+            text, frame_width, frame_height, str(item.get("bubble", "normal")))
+        total_area += width * height
+        min_font = font_size if min_font is None else min(min_font, font_size)
+    frame_area = max(1, frame_width * frame_height)
+    return {
+        "occupancy": round(total_area / frame_area, 3),
+        "min_font_size": min_font,
+        "overcrowded": total_area / frame_area > 0.35,
+    }
 
 
 def _draw_shout_burst(
