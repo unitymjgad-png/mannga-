@@ -327,3 +327,12 @@ def test_choose_dialogue_position_avoids_backtrack():
     )
     center_y = pos[1] + 100
     assert center_y >= 500 - 600 * 0.25
+
+
+def test_composition_negative_blocks_empty_room_for_character_panels():
+    from backend.app.image_generate import composition_negative
+    with_char = composition_negative(
+        {"composition": "wide_shot", "characters": ["春樹"]})
+    assert "empty room" in with_char and "no people" in with_char
+    scenery = composition_negative({"composition": "wide_shot", "characters": []})
+    assert "empty room" not in scenery
