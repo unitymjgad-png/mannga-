@@ -188,6 +188,11 @@ def train_lora(args):
     dataset_dir = Path(args.dataset)
     manifest = json.loads((dataset_dir / "manifest.json").read_text())
     items = manifest["items"]
+    # 崩れた学習画像は崩れを覚えるため、候補採点50未満は除外する
+    # （除外後20枚を割る場合は元のまま使う）。
+    filtered = [item for item in items if item.get("score", 100) >= 50]
+    if len(filtered) >= 20:
+        items = filtered
     if len(items) < 20:
         raise ValueError("学習画像が20枚未満です: {}".format(len(items)))
     model_path = environ.get(
