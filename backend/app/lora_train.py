@@ -175,6 +175,19 @@ def _encode_captions(pipeline, captions, device, torch):
     return embeds_list, pooled_list
 
 
+def save_lora(unet, out_dir):
+    """diffusers形式で保存（生成側 load_lora_weights で読める）。"""
+    from diffusers import StableDiffusionXLPipeline
+    from diffusers.utils import convert_state_dict_to_diffusers
+    from peft.utils import get_peft_model_state_dict
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    state = convert_state_dict_to_diffusers(
+        get_peft_model_state_dict(unet))
+    StableDiffusionXLPipeline.save_lora_weights(
+        str(out_dir), unet_lora_layers=state, safe_serialization=True)
+
+
 def train_lora(args):
     import torch
     import torch.nn.functional as F
@@ -278,6 +291,10 @@ def train_lora(args):
         optimizer.zero_grad(set_to_none=True)
         losses.append(float(loss.detach().cpu()))
         step_times.append(time.time() - step_started)
+        # 発熱・停止で途中結果を失わないよう中間チェックポイントを残す。
+        if args.save_every and (step + 1) % args.save_every == 0 \
+                and step + 1 < total_steps:
+            save_lora(unet, Path(args.out) / "checkpoint-{}".format(step + 1))
         if step % 10 == 0 or step == total_steps - 1:
             print(json.dumps({
                 "step": step + 1, "total_steps": total_steps,
@@ -292,14 +309,7 @@ def train_lora(args):
             }), flush=True)
 
     out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    # diffusers形式で保存（生成側 load_lora_weights で読める）。
-    from diffusers.utils import convert_state_dict_to_diffusers
-    from peft.utils import get_peft_model_state_dict
-    state = convert_state_dict_to_diffusers(
-        get_peft_model_state_dict(unet))
-    StableDiffusionXLPipeline.save_lora_weights(
-        str(out_dir), unet_lora_layers=state, safe_serialization=True)
+    save_lora(unet, out_dir)
     result = {
         "steps": total_steps, "rank": args.rank, "lr": args.lr,
         "resolution": resolution, "image_count": len(items),
@@ -338,6 +348,7 @@ def main():
     train.add_argument("--rank", type=int, default=16)
     train.add_argument("--lr", type=float, default=1e-4)
     train.add_argument("--resolution", type=int, default=768)
+    train.add_argument("--save-every", type=int, default=100)
     args = parser.parse_args()
     if args.command == "dataset":
         generate_dataset(args)
