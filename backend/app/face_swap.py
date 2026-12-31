@@ -320,11 +320,15 @@ def _drop_background_components(mask, faces, area_ratio=0.18):
                         owner.x0:owner.x0 + cw].mean()
         corner_r = mask[owner.y0:owner.y0 + ch,
                         owner.x1 - cw:owner.x1].mean()
-        if (touches >= 3 and corner_l > 0.6 and corner_r > 0.6
+        if (touches >= 3 and corner_l > 0.45 and corner_r > 0.45
                 and area > owner.width * owner.height * area_ratio):
             continue
-        if (y0 <= owner.y0 + 2 and (x1 - x0) > owner.width * 0.72
-                and corner_l > 0.6 and corner_r > 0.6):
+        if (y0 <= owner.y0 + 2 and (x1 - x0) > owner.width * 0.62
+                and corner_l > 0.45 and corner_r > 0.45):
+            continue
+        # 頭矩形の下半分から始まる塊は服・下部の背景。髪の塊は
+        # 頭頂部からつながるため、上端は矩形の上55%以内にある。
+        if y0 > owner.y0 + owner.height * 0.55:
             continue
         keep[y0:y1, x0:x1] |= mask[y0:y1, x0:x1]
     return keep
