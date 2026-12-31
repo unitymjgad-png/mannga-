@@ -115,3 +115,25 @@ def test_audit_split_screen_ignores_stairs_background():
     for y in range(60, 512, 64):
         draw.rectangle([0, y, 512, y + 6], fill="black")
     assert audit_split_screen(stairs) == []
+
+
+def test_wavy_collapse_detected_and_normal_not_flagged():
+    """左右対称の波状崩壊を検出し、通常コマは誤検出しない。"""
+    import math
+    from PIL import Image, ImageDraw
+    from backend.app.lettering import audit_wavy_collapse
+    # symmetric wavy bands (hair-mass collapse)
+    img = Image.new("L", (512, 288), 240)
+    px = img.load()
+    for y in range(288):
+        for x in range(512):
+            v = 120 + 110 * math.sin(y / 2.0 + 2.5 * math.sin(abs(x - 256) / 60.0))
+            px[x, y] = int(max(0, min(255, v)))
+    assert audit_wavy_collapse(img.convert("RGB"))
+    # normal asymmetric panel: one character left, background right
+    img2 = Image.new("RGB", (512, 288), (230, 230, 230))
+    d = ImageDraw.Draw(img2)
+    d.ellipse([60, 40, 220, 240], fill=(40, 40, 40))
+    d.ellipse([100, 100, 180, 210], fill=(245, 245, 245))
+    d.rectangle([340, 60, 480, 260], fill=(180, 180, 180))
+    assert audit_wavy_collapse(img2) == []
