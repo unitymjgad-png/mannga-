@@ -183,6 +183,7 @@ def integration_status():
         RUNTIME_SETTINGS.image_model,
         os.getenv("MANGA_LORA_PATH", ""),
         os.getenv("MANGA_LORA_WEIGHT", "0"),
+        environ=os.environ,
     )
     return {
         "ollama": ollama,
