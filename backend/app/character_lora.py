@@ -101,3 +101,75 @@ def training_plan(image_count: int, resolution: int = 768,
                      "Illustrious XLをdiffusers形式へ変換または単体読み込み対応"],
         "notes": "既存作品は学習しない。商用化・配布・公開前提なし。",
     }
+
+
+# 学習画像のバリエーション（表情・角度・構図）。不変要素（髪・性別・
+# 服装）は固定ブロック側で毎回同じにし、ここでは可変要素だけを変える。
+# 可変要素をキャプションには入れないため、LoRAは不変要素だけを覚える。
+VARIATIONS = (
+    "neutral expression, facing viewer, upper body",
+    "gentle smile, facing viewer, bust portrait",
+    "serious expression, three-quarter view, upper body",
+    "surprised expression, facing viewer, bust portrait",
+    "soft smile, looking to the side, upper body",
+    "determined expression, slight low angle, upper body",
+    "calm expression, profile view, bust portrait",
+    "happy smile, head tilt, upper body",
+    "worried expression, three-quarter view, bust portrait",
+    "neutral expression, looking down, upper body",
+    "gentle smile, slight high angle, upper body",
+    "embarrassed blush, facing viewer, bust portrait",
+    "calm expression, facing viewer, waist up",
+    "soft smile, three-quarter view, waist up",
+    "serious expression, facing viewer, bust portrait",
+    "surprised expression, looking to the side, upper body",
+    "gentle smile, profile view, upper body",
+    "neutral expression, slight low angle, bust portrait",
+    "determined expression, facing viewer, waist up",
+    "calm expression, head tilt, bust portrait",
+    "happy smile, three-quarter view, upper body",
+    "worried expression, facing viewer, upper body",
+    "soft smile, looking down, bust portrait",
+    "neutral expression, looking to the side, waist up",
+)
+
+
+def variation_prompt(fixed_block: str, variation: str) -> str:
+    """学習画像1枚分の生成プロンプト（固定ブロック＋可変要素）。"""
+    parts = [
+        "solo, adult, exactly one character",
+        str(fixed_block or "").strip(),
+        str(variation or "").strip(),
+        "plain white background, fully clothed, hairstyle clearly visible, "
+        "monochrome manga ink style, clean finished line art, "
+        "smooth gray tone shading, no text",
+    ]
+    return ", ".join(part for part in parts if part)
+
+
+def parse_trigger_map(text: str) -> dict:
+    """環境変数 MANGA_LORA_TRIGGERS（名前:トリガー,名前:トリガー）を読む。"""
+    result = {}
+    for pair in str(text or "").split(","):
+        if ":" not in pair:
+            continue
+        name, trigger = pair.split(":", 1)
+        name, trigger = name.strip(), trigger.strip()
+        if name and trigger:
+            result[name] = trigger
+    return result
+
+
+def inject_triggers(fixed_blocks, cast_names, trigger_map) -> list:
+    """固定ブロック先頭へキャラごとのLoRAトリガーを差し込む。
+
+    トリガーは学習時に不変要素（髪明度・性別・服装）と結び付けて
+    あるため、2人コマでもどちらの髪がどちらのキャラかを生成側で
+    固定する狙い。対応するトリガーが無いキャラはそのまま。
+    """
+    blocks = list(fixed_blocks or [])
+    for index, name in enumerate(cast_names or []):
+        trigger = (trigger_map or {}).get(str(name))
+        if trigger and index < len(blocks) and trigger not in blocks[index]:
+            blocks[index] = "{}, {}".format(trigger, blocks[index])
+    return blocks
