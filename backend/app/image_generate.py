@@ -82,7 +82,7 @@ CAMERA_COMPOSITIONS = {
     # 人物がはっきり写る中景寄りに弱める（実機目視で確認）。
     # CLIPは約77トークンで切れる（実機で130トークンの後半が切れた）。
     # 構図句は短くし、固定ブロックと描写へトークンを回す。
-    "wide_shot": "medium wide shot, characters clearly visible, "
+    "wide_shot": "medium shot, characters clearly visible large in foreground, "
         "upper bodies visible, heads inside frame",
     "medium_shot": "medium shot, upper body",
     # 顔だけに寄ると目の巨大クローズアップになる（実機目視）。
@@ -606,7 +606,7 @@ PROMPT_WORD_BUDGET = 56
 # 予算超過時に使う短い構図句。意味は CAMERA_COMPOSITIONS と同じで、
 # トークンを固定ブロックと描写へ回す。
 COMPACT_CAMERA_COMPOSITIONS = {
-    "wide_shot": "medium wide shot, upper bodies, heads in frame",
+    "wide_shot": "medium shot, large foreground character, upper body, head near top",
     "medium_shot": "medium shot, upper body",
     "close_up_eyes": "bust portrait, head and shoulders, full face",
     "low_angle": "slight low angle, medium shot",
@@ -635,8 +635,13 @@ def _sanitize_description(description: str, fixed_blocks) -> str:
     語でトークンを浪費するため、性別名詞へ置き換えて動作と結び付ける。
     """
     result = str(description or "")
+    # 描写冒頭のショット指定（Medium wide shot of ...）は構図句と競合し、
+    # 横長枠で人物が小さくなって顔なし候補が増えた。構図は固定側を正とする。
+    result = re.sub(
+        r"^\s*(?:medium\s+wide|wide|medium|full[- ]body|long)\s+shot\s+of\s+",
+        "", result, flags=re.I)
     if not fixed_blocks:
-        return result
+        return result.strip(" ,")
     result = _HAIR_PHRASE_RE.sub("", result)
     for block in fixed_blocks:
         segments = [s.strip() for s in block.split(",") if s.strip()]
@@ -1247,28 +1252,82 @@ def multi_reference_scale(environ, base_scale: float) -> float:
 
 
 def build_reference_prompt(design: dict) -> str:
-    """設定画（参照画像）生成用プロンプト。全身・正面・無地背景で固定要素を写す。"""
+    """設定画（参照画像）生成用プロンプト。全身・正面・無地背景で固定要素を写す。
+
+    実機の設定画は男女で髪明度が逆転していた（白髪女性→黒髪、
+    黒髪男性→白髪女性寄り）。原因は設計文をそのまま長く注入して
+    CLIP 77トークンで切れ、性別タグも無かったこと。コマ側と同じ
+    圧縮固定ブロック（性別・重み付き髪・服装）を先頭に置き、
+    予算内に収める。
+    """
     body = str(design.get("design", "") or "").strip()
     must_keep = str(design.get("must_keep", "") or "").strip()
-    # 設定画もモノクロ生成のため、コマ側と同じ明度変換を通す。
-    # 変換しないと参照画像の髪トーンとコマの髪トーンがずれる。
+    block_text = ""
     try:
         consistency = _import_sibling("consistency")
         tone = consistency.monochrome_tone_text
         strong = consistency.strong_hair_tone_text
+        block = consistency.build_character_block(design)
+        block_text = _compact_block(strong(tone(block["prompt_block"])))
         body, must_keep = strong(tone(body)), strong(tone(must_keep))
     except Exception:
         pass
+    # 固定ブロックに入らなかった設計要素は予算の範囲で短い句だけ補う。
+    extra = []
+    seen = block_text.lower()
+    for clause in [c.strip(" .") for c in body.split(",") if c.strip()]:
+        if clause.lower() in seen or len(clause.split()) > 5:
+            continue
+        extra.append(clause)
+        seen += ", " + clause.lower()
+        if len(extra) >= 3:
+            break
     parts = [
-        "exactly one character, solo, adult",
-        must_keep,
-        body,
-        "upper body, standing, facing viewer, neutral expression, plain white background, "
-        "fully clothed, outfit clearly visible, hairstyle clearly visible, "
-        "monochrome manga ink style, clean finished line art, screentone shading, "
-        "character design sheet, masterpiece, best quality, score_7, safe, no text",
+        "solo, adult, exactly one character",
+        block_text or must_keep,
+        ", ".join(extra),
+        "upper body portrait, waist up, facing viewer, neutral expression, "
+        "plain white background, fully clothed, outfit clearly visible, "
+        "hairstyle clearly visible, monochrome manga ink style, "
+        "clean finished line art, screentone shading, "
+        "character design sheet, no text",
     ]
-    return ", ".join(part for part in parts if part)
+    prompt = ", ".join(part for part in parts if part)
+    # 予算超過時は補足句から落とす（固定ブロックと定型句は残す）。
+    while len(prompt.split()) > 52 and extra:
+        extra.pop()
+        parts[2] = ", ".join(extra)
+        prompt = ", ".join(part for part in parts if part)
+    return prompt
+
+
+def reference_negative(design: dict) -> str:
+    """設定画用ネガティブ。反対明度の髪と逆性別を名指しで止める。"""
+    parts = [REFERENCE_NEGATIVE]
+    try:
+        consistency = _import_sibling("consistency")
+        block = consistency.build_character_block(design)
+        opposite = consistency.opposite_hair_negative(block.get("hair_tone"))
+        if opposite:
+            parts.append(opposite)
+        segments = [seg.strip() for seg in block["prompt_block"].split(",")]
+        if "1girl" in segments:
+            parts.append("1boy, male, man, masculine")
+        elif "1boy" in segments:
+            parts.append("1girl, female, woman, dress, skirt, pumps, heels")
+    except Exception:
+        pass
+    return ", ".join(parts)
+
+
+def reference_candidate_count(environ=None) -> int:
+    """設定画の候補数。参照が逆転すると全コマが崩れるため複数から選ぶ。"""
+    environ = os.environ if environ is None else environ
+    try:
+        count = int(environ.get("MANGA_REFERENCE_CANDIDATES", "3"))
+    except (TypeError, ValueError):
+        count = 3
+    return max(1, min(6, count))
 
 
 REFERENCE_NEGATIVE = (
@@ -1364,20 +1423,41 @@ def generate_reference_images(
     try:
         for index, design in enumerate(designs):
             name = str(design["name"]).strip()
-            generator = torch_module.Generator(device=device).manual_seed(
-                int(seed) + index * 101)
-            image = pipeline(
-                prompt=build_reference_prompt(design),
-                negative_prompt=NEGATIVE_PROMPT + ", " + REFERENCE_NEGATIVE,
-                width=832,
-                height=1216,
-                num_inference_steps=35,
-                guidance_scale=7.0,
-                generator=generator,
-            ).images[0]
+            prompt = build_reference_prompt(design)
+            negative = NEGATIVE_PROMPT + ", " + reference_negative(design)
+            # 設定画が髪明度・性別で逆転すると IP-Adapter が全コマへ
+            # 逆転を伝播する（実機で確認）。候補を複数生成し、髪明度と
+            # 幾何監査で採点して最良だけを参照に採用する。
+            best = None
+            records = []
+            for cand in range(reference_candidate_count(environ)):
+                cand_seed = int(seed) + index * 101 + cand * 100003
+                generator = torch_module.Generator(device=device).manual_seed(cand_seed)
+                image = pipeline(
+                    prompt=prompt,
+                    negative_prompt=negative,
+                    width=832,
+                    height=1024,
+                    num_inference_steps=35,
+                    guidance_scale=7.0,
+                    generator=generator,
+                ).images[0]
+                if color_mode(environ) == "monochrome":
+                    image = apply_monochrome_finish(image)
+                scored = score_candidate_image(
+                    image, expected_count=1, composition="medium_shot",
+                    prompt=prompt)
+                records.append({"seed": cand_seed, "score": scored["score"],
+                                "warnings": scored["warnings"],
+                                "hair_luminance": scored.get("hair_luminance", [])})
+                if best is None or scored["score"] > best[0]["score"]:
+                    best = (scored, image)
+                if scored["score"] >= 95:
+                    break
             path = output_dir / "reference-{}.png".format(name)
-            image.save(path)
-            results.append({"name": name, "reference_image": str(path)})
+            best[1].save(path)
+            results.append({"name": name, "reference_image": str(path),
+                            "score": best[0]["score"], "candidates": records})
     finally:
         del pipeline
     return {"references": results}
