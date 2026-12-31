@@ -387,3 +387,43 @@ def test_panel_prompt_stays_within_clip_token_budget():
     assert len(prompt.split()) <= 78
     assert "reaching toward each other" in prompt
     assert "white long hair" in prompt and "faces visible" in prompt
+
+
+def test_two_person_prompt_fits_clip_budget_and_binds_gender():
+    # 2人コマは71〜86語でCLIPの77トークンを超え、描写後半が切れていた。
+    # 圧縮形で56語以内に収め、性別と髪の結び付きを残す。
+    from backend.app.image_generate import PROMPT_WORD_BUDGET, build_panel_prompt
+    bible = {
+        "characters": [
+            {"name": "春樹", "name_en": "Haruki",
+             "prompt_block": "1boy, Haruki, (black medium hair:1.25), "
+                             "medium-toned knit sweater, khaki pants, dark-toned eyes",
+             "negative_block": "", "reference_image": "", "lora": "",
+             "lora_weight": None, "ip_adapter_weight": None},
+            {"name": "蒼音", "name_en": "Aoi",
+             "prompt_block": "1girl, Aoi, (white long hair:1.25), "
+                             "light-toned sweater, pointed-toe pumps, warm amber eyes",
+             "negative_block": "", "reference_image": "", "lora": "",
+             "lora_weight": None, "ip_adapter_weight": None},
+        ],
+        "style_profile": "",
+        "locations": [],
+    }
+    panel = {
+        "composition": "wide_shot",
+        "characters": ["春樹", "蒼音"],
+        "scene_tag": "接近",
+        "image_description_en": (
+            "Haruki with white hair and Aoi with black long hair stand "
+            "together at the station entrance in the evening light, "
+            "looking at each other and smiling warmly while holding "
+            "their bags. A train passes behind them."),
+    }
+    prompt = build_panel_prompt(panel, bible=bible)
+    assert len(prompt.split()) <= PROMPT_WORD_BUDGET
+    # 描写側の逆の髪指定は落とし、固定ブロックの髪だけが残る
+    assert prompt.count("white hair") == 0
+    assert "white long hair" in prompt and "black medium hair" in prompt
+    # 名前は性別名詞へ寄せて動作と結び付ける
+    assert "Haruki" not in prompt and "Aoi" not in prompt
+    assert "the boy" in prompt and "the girl" in prompt
