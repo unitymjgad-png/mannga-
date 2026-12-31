@@ -84,3 +84,20 @@ def test_lora_train_helpers(tmp_path):
     # モノクロ変換で白髪ロングとして固定される
     assert "white long hair" in block_text
     assert block["hair_tone"] == "light"
+
+
+def test_select_items_for_character_lora():
+    from backend.app.lora_train import select_items
+    items = [
+        {"character": "春樹", "name_en": "Haruki"},
+        {"character": "蒼音", "name_en": "Aoi"},
+        {"character": "春樹", "name_en": "Haruki"},
+    ]
+    assert len(select_items(items)) == 3
+    assert len(select_items(items, "春樹")) == 2
+    assert len(select_items(items, "Aoi")) == 1
+    try:
+        select_items(items, "不在")
+        raise AssertionError("should raise")
+    except ValueError:
+        pass
