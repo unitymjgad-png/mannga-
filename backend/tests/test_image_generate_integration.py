@@ -510,3 +510,9 @@ def test_repair_timeout_scales_with_panels():
     assert repair_timeout_seconds(1) == 1200
     assert repair_timeout_seconds(5) == 6000
     assert repair_timeout_seconds(100) == 21600
+
+
+def test_hair_specs_merges_same_tone():
+    from backend.app.image_generate import hair_specs
+    prompt = "(black medium hair:1.25), (white long hair:1.25), (white hair:1.25)"
+    assert sorted(hair_specs(prompt)) == [("dark", 2), ("light", 3)]
