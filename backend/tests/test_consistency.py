@@ -205,3 +205,16 @@ def test_panel_blocks_opposite_hair_negative_single_tone_only():
     both = panel_prompt_blocks({"characters": ["美咲", "春樹"]}, bible)
     assert not any("dark hair" in n or "white hair" in n
                    for n in both["negative_blocks"])
+
+
+def test_strong_hair_tone_text_uses_known_tags():
+    from backend.app.consistency import strong_hair_tone_text, hair_tone_of
+    assert strong_hair_tone_text("(light-toned long hair:1.25)") == "(white long hair:1.25)"
+    assert strong_hair_tone_text("dark-toned medium hair") == "black medium hair"
+    assert strong_hair_tone_text("medium-dark-toned hair") == "dark brown hair"
+    # 中間トーンと髪以外は変えない
+    assert strong_hair_tone_text("medium-toned hair, light-toned sweater") == \
+        "medium-toned hair, light-toned sweater"
+    # 置換後も明度判定できる
+    assert hair_tone_of(strong_hair_tone_text("light-toned long hair")) == "light"
+    assert hair_tone_of(strong_hair_tone_text("dark-toned hair")) == "dark"
