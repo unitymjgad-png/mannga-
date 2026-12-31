@@ -13,7 +13,7 @@ NEGATIVE_PROMPT = (
     "halftone dots, screentone dots, moire, grid pattern, checkerboard, scanlines, "
     "screen pattern, dither pattern, noisy, grainy, dirty, smudged, "
     "color, colored, full color, colorful, saturated colors, rainbow, neon, colored hair, skin color, "
-    "text, letters, numbers, watermark, signature, caption, speech bubble, "
+    "text, letters, numbers, watermark, signature, caption, speech bubble, speech balloons, dialogue balloon, "
     "gibberish text, fake text, pseudo text, alphabet, kanji, hiragana, katakana, "
     "logo, emblem, signboard text, book text, poster text, ui text, "
     "extra people, extra animals, duplicate characters, tiled faces, repeated faces, "
@@ -22,7 +22,7 @@ NEGATIVE_PROMPT = (
     "fused fingers, too many fingers, bad anatomy, deformed limbs, extra limbs, missing limbs, "
     "poorly drawn face, asymmetrical eyes, cross-eyed, cropped head, out of frame, "
     "child, teenager, school uniform, young-looking, "
-    "comic page, panel borders, gutters, multiple panels, split screen, storyboard, "
+    "comic page, manga page, comic strip, 4koma, panel borders, frame border, gutters, multiple panels, split screen, storyboard, "
     "diptych, triptych, mirrored face, split face, face divided in half, "
     "collage, tiled image, repeated subjects, duplicate, character sheet, model sheet, "
     "turnaround, character lineup, multiple poses, same character twice"
@@ -40,11 +40,11 @@ STAGE_CONFIG = {
         "style": "monochrome manga underdrawing, defined contours, light pencil shading, clear facial features, simple background shapes",
     },
     "line": {
-        "steps": 24, "size_scale": 1.0, "suffix": "-line", "strength": 0.6, "prev": "draft",
+        "steps": 24, "size_scale": 1.0, "suffix": "-line", "strength": 0.75, "prev": "draft",
         "style": "monochrome manga line art, clean ink outlines, detailed hair strands, smooth gray tones, white background areas",
     },
     "final": {
-        "steps": 40, "size_scale": 1.0, "suffix": "", "strength": 0.5, "prev": "line",
+        "steps": 40, "size_scale": 1.0, "suffix": "", "strength": 0.8, "prev": "line",
         "style": "monochrome anime illustration, Japanese manga ink style, crisp black line art, smooth gray tone shading, clean white areas",
     },
 }
@@ -107,7 +107,7 @@ def grid_artifact_penalty(image) -> float:
 ROUGH_NEGATIVE_PROMPT = (
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
     "extra people, duplicate characters, extra fingers, deformed hands, "
-    "comic page, panel borders, multiple panels, collage, tiled image"
+    "comic page, manga page, comic strip, 4koma, panel borders, frame border, multiple panels, split screen, collage, tiled image"
 )
 
 CAMERA_COMPOSITIONS = {
@@ -634,7 +634,7 @@ def strip_design_parentheticals(description: str) -> str:
 
 # CLIPの77トークンに収める語数上限。実機で85語=130トークンとなり
 # 後半（場面描写）が切れた。語数×約1.3トークンとして56語で約73。
-PROMPT_WORD_BUDGET = 56
+PROMPT_WORD_BUDGET = 58
 
 # 予算超過時に使う短い構図句。意味は CAMERA_COMPOSITIONS と同じで、
 # トークンを固定ブロックと描写へ回す。
@@ -774,13 +774,13 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         *fixed_blocks,
         description,
         style,
-        "one single scene, five natural fingers, no text, no speech bubbles",
+        "single panel, one single scene, five natural fingers, no text, no speech bubbles",
         "negative space in the upper corner",
     ]
     prompt = ", ".join(value for value in parts if value)
     # CLIPの77トークン制限を超えると後半が切れる（実機: 85語のプロンプトが
     # 130トークンになり場面描写が切れた）。語数×約1.3がトークン数の目安。
-    # 予算（56語）を超えたら圧縮形へ切り替える: 短い構図句・名前と
+    # 予算（58語、約75トークン）を超えたら圧縮形へ切り替える: 短い構図句・名前と
     # 目タグを落とした固定ブロック・短い定型句にし、描写は残り予算まで
     # 詰める。2人コマでも人数・性別と髪の結び付き・描写を切らさない。
     if len(prompt.split()) > PROMPT_WORD_BUDGET:
@@ -797,9 +797,9 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         ]
         compact_blocks = [_compact_block(block) for block in fixed_blocks]
         compact_tail = (
-            "monochrome manga ink, smooth gray tones, no text"
+            "single panel, monochrome, Japanese manga ink style, no text"
             if mode == "monochrome" else
-            "full color anime, no text"
+            "single panel, full color anime, no text"
         )
         fixed_words = len(", ".join(
             value for value in [*compact_head, *compact_blocks, compact_tail]
@@ -834,8 +834,18 @@ def ensure_must_keep(designs: list) -> list:
     return result
 
 
-def previous_stage_image(output_dir, panel_number: int, stage: str):
-    """前段階の画像パス。あればimg2imgで線を足し、なければNone（txt2img）。"""
+def previous_stage_image(output_dir, panel_number: int, stage: str, environ=None):
+    """前段階の画像パス。あればimg2imgで線を足し、なければNone（txt2img）。
+
+    既定経路（final直接生成）では、過去の多段階生成で残った古い
+    line画像を下敷きにしない（ラフ→清書の二重写し・古い構図の
+    引き継ぎ要因）。finalで連鎖させる場合は MANGA_STAGE_CHAIN=1
+    を明示する。draft/lineは多段階生成の明示指定なので連鎖する。
+    連鎖時のstrengthは0.75〜0.8（下敷きの二重写しを避ける）。
+    """
+    environ = os.environ if environ is None else environ
+    if stage == "final" and str(environ.get("MANGA_STAGE_CHAIN", "")).strip() not in {"1", "true", "yes"}:
+        return None
     prev = STAGE_CONFIG.get(stage, {}).get("prev")
     if not prev:
         return None
@@ -1738,7 +1748,7 @@ def generate_panel_images(
                 negative += ", " + comp_negative
             if mode == "monochrome" and MONOCHROME_NEGATIVE not in negative:
                 negative += ", " + MONOCHROME_NEGATIVE
-            prev_image = previous_stage_image(output_dir, panel_number, stage)
+            prev_image = previous_stage_image(output_dir, panel_number, stage, environ)
             reference_path = None
             reference_kwargs = {}
             # 単独キャラは設定画を通常scaleで参照する。複数キャラは全員分の
