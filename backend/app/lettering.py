@@ -699,6 +699,30 @@ def audit_no_face(face_boxes, expected_count: int = 0, composition: str = "") ->
     }]
 
 
+def audit_face_cropped(face_boxes, frame_width: int = 0,
+                       frame_height: int = 0, composition: str = "") -> list:
+    """顔が画面端で切れているコマの検出。
+
+    wide_shotで頭が上端の外に出て胴体だけになる崩れが実機で残った
+    （顔検出は部分的に拾うため顔なし判定をすり抜ける）。顔ボックスが
+    上端・左右端に接していたら、額や頬が切れている疑いとして
+    再生成振り分けの対象にする。小物寄り・風景は対象外。
+    """
+    if (composition or "") in NO_FACE_OK_COMPOSITIONS | {"detail"}:
+        return []
+    if not frame_width or not frame_height:
+        return []
+    for box in face_boxes or []:
+        x0, y0, x1, _y1 = box
+        if y0 <= frame_height * 0.01 or x0 <= frame_width * 0.005 \
+                or x1 >= frame_width * 0.995:
+            return [{
+                "code": "face_cropped",
+                "message": "顔が画面端で切れている疑いがあります（再生成推奨）",
+            }]
+    return []
+
+
 def audit_extreme_closeup(face_boxes, frame_width: int = 0,
                           frame_height: int = 0, composition: str = "") -> list:
     """顔が画面の大半を占める巨大クローズアップの検出。
