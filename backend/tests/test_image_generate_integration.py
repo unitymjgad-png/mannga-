@@ -62,8 +62,8 @@ class FakePipeline:
     def enable_attention_slicing(self):
         self.attention_slicing = True
 
-    def load_lora_weights(self, path, adapter_name):
-        self.adapters.append((path, adapter_name))
+    def load_lora_weights(self, path, adapter_name, **kwargs):
+        self.adapters.append((path, adapter_name, kwargs))
 
     def set_adapters(self, names, adapter_weights):
         self.adapters.append((names, adapter_weights))
@@ -84,7 +84,25 @@ def test_load_pipeline_uses_single_file_and_applies_lora(tmp_path):
     )
 
     assert pipeline.loaded[0] == "single_file"
-    assert pipeline.adapters == [(str(lora), "yumi"), (["yumi"], [0.6])]
+    assert pipeline.adapters == [(str(lora), "yumi", {}), (["yumi"], [0.6])]
+
+
+def test_lora_directory_passes_weight_name_for_offline(tmp_path):
+    # 自前学習LoRAはディレクトリ出力。オフラインではweight_name必須
+    checkpoint = tmp_path / "checkpoint.safetensors"
+    checkpoint.touch()
+    lora_dir = tmp_path / "lora-reunion"
+    lora_dir.mkdir()
+    (lora_dir / "pytorch_lora_weights.safetensors").touch()
+
+    pipeline = image_generate.load_image_pipeline(
+        str(checkpoint), "float32", FakePipeline, str(lora_dir), 0.8
+    )
+
+    assert pipeline.adapters[0] == (
+        str(lora_dir), "yumi",
+        {"weight_name": "pytorch_lora_weights.safetensors"},
+    )
 
 
 def test_load_pipeline_uses_diffusers_repository_id():
