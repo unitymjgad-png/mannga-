@@ -1925,7 +1925,12 @@ def generate_panel_images(
                         img2img_pipeline = img2img_class(**pipeline.components)
                         # VAEタイリング有効だとMPS img2imgが
                         # view/reshapeエラーになる（実機単体検証:
-                        # タイリングなし1536x960は成功）。付けない。
+                        # タイリングなし1536x960は成功）。components共有で
+                        # txt2img側のタイリング状態を引き継ぐため明示的に切る。
+                        try:
+                            img2img_pipeline.vae.disable_tiling()
+                        except Exception:
+                            pass
                     return img2img_pipeline
 
                 def _finish(image):
