@@ -609,3 +609,44 @@ def test_sanitize_strips_shot_phrase():
     prompt = image_generate.build_panel_prompt(panel)
     assert "wide shot" not in prompt.lower()
     assert "large in foreground" in prompt
+
+
+def test_monochrome_finish_tightens_black_and_white():
+    from PIL import Image as PILImage
+    img = PILImage.new("RGB", (64, 64), (128, 128, 128))
+    for x in range(16):
+        for y in range(64):
+            img.putpixel((x, y), (40, 40, 40))
+            img.putpixel((48 + x, y), (220, 220, 220))
+    finished = image_generate.apply_monochrome_finish(img)
+    assert finished.getpixel((4, 32))[0] < 20   # 黒が締まる
+    assert finished.getpixel((60, 32))[0] > 245  # 白が飛ぶ
+    # posterize廃止: 中間階調が64段階に潰れない
+    gradient = PILImage.new("L", (256, 8))
+    for x in range(256):
+        for y in range(8):
+            gradient.putpixel((x, y), x)
+    levels = len(set(image_generate.apply_monochrome_finish(
+        gradient.convert("RGB")).convert("L").getdata()))
+    assert levels > 100
+
+
+def test_grid_artifact_penalty_detects_checkerboard():
+    from PIL import Image as PILImage
+    clean = PILImage.new("RGB", (256, 256), (240, 240, 240))
+    grid = PILImage.new("RGB", (256, 256), (240, 240, 240))
+    for x in range(256):
+        for y in range(256):
+            if (x // 8) % 2 or (y // 8) % 2:
+                grid.putpixel((x, y), (60, 60, 60))
+    assert image_generate.grid_artifact_penalty(clean) == 0
+    assert image_generate.grid_artifact_penalty(grid) > 10
+
+
+def test_no_screentone_positive_and_grid_negative():
+    panel = {"image_description_en": "adult woman at a cafe", "characters": ["美咲"]}
+    prompt = image_generate.build_panel_prompt(panel)
+    assert "screentone" not in prompt
+    assert "smooth gray" in prompt
+    assert "moire" in image_generate.NEGATIVE_PROMPT
+    assert "grid pattern" in image_generate.NEGATIVE_PROMPT
