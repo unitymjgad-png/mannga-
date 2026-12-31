@@ -447,3 +447,13 @@ def test_hair_tone_penalty_reads_strong_tags():
     assert penalty > 20
     penalty2, _ = hair_tone_penalty(dark_img, [(60, 60, 140, 140)], "black hair")
     assert penalty2 < penalty
+
+
+def test_hair_tone_penalty_ignores_bright_background():
+    from PIL import Image, ImageDraw
+    from backend.app.image_generate import hair_tone_penalty
+    img = Image.new("RGB", (200, 200), (230, 230, 230))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([70, 30, 130, 90], fill=(30, 30, 30))  # 暗髪の帯
+    penalty, _ = hair_tone_penalty(img, [(60, 60, 140, 140)], "black hair")
+    assert penalty < 20  # 背景汚染で上限40に張り付かない
