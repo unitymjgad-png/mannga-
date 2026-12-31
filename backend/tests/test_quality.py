@@ -101,3 +101,23 @@ def test_severe_warnings_only_heavy_codes():
     panels = [_panel(draft_dialogue=[]) for _ in range(5)]
     codes = [w["code"] for w in severe_warnings(_scenario(panels))]
     assert codes == ["no_dialogue"]
+
+
+def test_stage_direction_dialogue_detected_and_severe():
+    from backend.app.quality import (
+        check_scenario_quality, is_stage_direction_dialogue, severe_warnings)
+    assert is_stage_direction_dialogue("戸惑い")
+    assert is_stage_direction_dialogue("（驚く）")
+    assert is_stage_direction_dialogue("ため息", {"expression": "ため息"})
+    assert not is_stage_direction_dialogue("戸惑ってる…")
+    assert not is_stage_direction_dialogue("あの手紙…！")
+    scenario = {"title": "t", "pages": [{"panels": [
+        {"scene": "駅", "action": "立つ", "expression": "戸惑い",
+         "composition": "wide_shot", "characters": ["主人公"],
+         "draft_dialogue": [{"speaker": "主人公", "text": "戸惑い", "bubble": "normal"}],
+         "sfx": ""},
+    ]}]}
+    codes = [w["code"] for w in check_scenario_quality(scenario)]
+    assert "stage_direction_dialogue" in codes
+    assert any(w["code"] == "stage_direction_dialogue"
+               for w in severe_warnings(scenario))
