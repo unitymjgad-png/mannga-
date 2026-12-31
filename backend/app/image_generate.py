@@ -197,12 +197,29 @@ def _import_sibling(name):
         import importlib
         return importlib.import_module("." + name, __package__)
     except Exception:
-        import importlib.util
-        path = Path(__file__).with_name(name + ".py")
-        spec = importlib.util.spec_from_file_location(name, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+        pass
+    # CLI直接実行時: 同フォルダをパッケージとして登録してから読む。
+    # layout.py のように相対import（from .lettering）を持つモジュールを
+    # 単体で読むと失敗し、frame_aspects が空になって全コマ正方形生成
+    # →配置切り抜きで人物が切れる（実機コマ1の根本原因）。
+    import importlib.util
+    import sys
+    import types
+    package_name = "_manga_app_siblings"
+    package = sys.modules.get(package_name)
+    if package is None:
+        package = types.ModuleType(package_name)
+        package.__path__ = [str(Path(__file__).resolve().parent)]
+        sys.modules[package_name] = package
+    full_name = package_name + "." + name
+    if full_name in sys.modules:
+        return sys.modules[full_name]
+    path = Path(__file__).with_name(name + ".py")
+    spec = importlib.util.spec_from_file_location(full_name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[full_name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def select_panels(
