@@ -2041,6 +2041,10 @@ def generate_panel_images(
                 refine_info["refined_score"] = before["score"]
                 if ip_unloaded:
                     try:
+                        # unloadでimage_encoderも外れる。再attach前に戻す
+                        # （戻さないと次コマでNoneTypeエラー、実機）。
+                        if getattr(pipeline, "image_encoder", None) is None:
+                            pipeline.image_encoder = image_encoder
                         attach_ip_adapter(pipeline, ip_config, torch_dtype)
                         pipeline.to(device)
                     except Exception as error:
