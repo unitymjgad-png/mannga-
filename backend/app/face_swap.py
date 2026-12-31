@@ -250,8 +250,64 @@ def _sat(a: np.ndarray) -> np.ndarray:
     return np.where(mx > 0, (mx - a.min(axis=2)) / np.maximum(mx, 1), 0)
 
 
+def _skin_mask(a, faces) -> np.ndarray:
+    """肌らしいピクセル（顔中央部）。髪への誤変換を防ぐために除外する。
+
+    肌は暖色で明るく、顔矩形の中央（目より下・左右の帯の内側）に
+    ある。髪の側帯と頭頂部は対象外にして、ロングヘアを消さない。
+    モノクロページの肌は明るい無彩色なので、明るい髪の判定でも
+    この中央部を除外する。
+    """
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    sat = _sat(a)
+    warm_skin = ((r > g) & (g > b) & (r - b > 18) & (lum > 105)
+                 & (sat > 0.10) & (sat < 0.55))
+    pale_skin = (sat <= 0.18) & (lum > 150)
+    center = np.zeros(a.shape[:2], bool)
+    for f in faces:
+        sw = int(f.width * 0.20)
+        center[f.y0 + int(f.height * 0.30):f.y1,
+               f.x0 + sw:f.x1 - sw] = True
+    return center & (warm_skin | pale_skin)
+
+
+def _bright_hair(a, editable, faces) -> np.ndarray:
+    """明るい髪（白髪・銀髪等、モノクロでは明るい無彩色）。
+
+    背景と分けるため、頭頂部（矩形上42%）と左右の側帯だけを対象に
+    し、顔中央の肌を除外する。さらに頭矩形の外縁に広く接する塊
+    （背景）は除外する。線画に囲まれた髪の塊は外縁に接しにくい。
+    """
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    zone = np.zeros(a.shape[:2], bool)
+    for f in faces:
+        zone[f.y0:f.y0 + int(f.height * 0.42), f.x0:f.x1] = True
+        sw = int(f.width * 0.18)
+        zone[f.y0:f.y0 + int(f.height * 0.88), f.x0:f.x0 + sw] = True
+        zone[f.y0:f.y0 + int(f.height * 0.88), f.x1 - sw:f.x1] = True
+    bright = (editable & zone & (_sat(a) <= 0.22) & (lum >= 135)
+              & (lum < 248) & ~_skin_mask(a, faces))
+    keep = np.zeros_like(bright)
+    for x0, y0, x1, y1, area in _white_components(bright, min_area=40):
+        owner = next((f for f in faces
+                      if x0 < f.x1 and x1 > f.x0 and y0 < f.y1
+                      and y1 > f.y0), None)
+        if owner is None:
+            continue
+        # 背景は頭矩形の上端と左右端の両方に広く接する。髪の塊は
+        # 頭の輪郭に沿うため、矩形の3辺に接することは少ない。
+        touches = sum((y0 <= owner.y0 + 2, x0 <= owner.x0 + 2,
+                       x1 >= owner.x1 - 2))
+        if touches >= 3 and area > owner.width * owner.height * 0.18:
+            continue
+        keep[y0:y1, x0:x1] |= bright[y0:y1, x0:x1]
+    return keep
+
+
 def detect_hair(a, editable, faces) -> np.ndarray:
-    """暖色の髪（暗い陰影含む）。肌は輝度上限で除外。"""
+    """髪ピクセル（暖色・黒髪・明るい髪）。肌は除外する。"""
     r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
     lum = 0.299 * r + 0.587 * g + 0.114 * b
     mx = a.max(axis=2)
@@ -259,10 +315,9 @@ def detect_hair(a, editable, faces) -> np.ndarray:
     warm = (r >= g - 2) & (g >= b - 8) & (r - b > 16) & (_sat(a) > 0.17)
     # モノクロ生成ページの黒髪: 無彩色で暗いピクセルも髪として拾う
     neutral_dark = (_sat(a) <= 0.18) & (mx < 115) & (lum < 105)
-    # 明るい髪（白髪等）は背景・肌と色だけでは分けられないため、
-    # 色変換では扱わない（inpainting接続後の課題）。暗い毛束だけ染まる。
-    return (editable & zone & (warm | neutral_dark)
+    dark = (editable & zone & (warm | neutral_dark)
             & (mx >= 8) & (mx < 205) & (lum < 168))
+    return (dark | _bright_hair(a, editable, faces)) & ~_skin_mask(a, faces)
 
 
 def detect_eyes(a, editable, faces) -> np.ndarray:
