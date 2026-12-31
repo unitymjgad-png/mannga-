@@ -1359,9 +1359,26 @@ def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", l
         raise FileNotFoundError("画像モデルが見つかりません: {}".format(model_path))
 
     if lora_weight > 0:
-        pipeline.load_lora_weights(lora_path, adapter_name="yumi")
+        pipeline.load_lora_weights(
+            lora_path, adapter_name="yumi", **lora_load_kwargs(lora_path)
+        )
         pipeline.set_adapters(["yumi"], adapter_weights=[lora_weight])
     return pipeline
+
+
+def lora_load_kwargs(lora_path: str) -> dict:
+    """LoRA読み込みの追加引数。
+
+    ディレクトリ指定（自前学習の出力）では、オフライン時にdiffusersが
+    weight_name必須になるため、既定のファイル名を明示する。
+    """
+    path = Path(str(lora_path or "")).expanduser()
+    if path.is_dir():
+        for name in ("pytorch_lora_weights.safetensors",
+                     "pytorch_lora_weights.bin"):
+            if (path / name).is_file():
+                return {"weight_name": name}
+    return {}
 
 
 def ip_adapter_config(environ) -> Optional[dict]:
