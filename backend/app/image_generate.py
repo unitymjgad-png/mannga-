@@ -868,6 +868,70 @@ def candidate_count(environ=None) -> int:
     return max(1, min(6, count))
 
 
+def hires_config(environ=None) -> dict:
+    """hires方式の設定: 等倍生成→img2imgで拡大して線を足す。
+
+    1.5倍直接生成はSDXLネイティブ（約1MP）を超えて構図が崩れた
+    （実機: 巨大髪・人物極小・分割画面化）。等倍で構図を確定し、
+    採用候補だけを低denoiseのimg2imgで拡大する方が構図を保てる。
+    MANGA_HIRES=0で無効、MANGA_HIRES_SCALE（旧MANGA_IMAGE_SIZE_SCALE
+    でも可、1.0〜1.5）、MANGA_HIRES_DENOISE（0.1〜0.6、既定0.35）。
+    """
+    environ = os.environ if environ is None else environ
+    enabled = str(environ.get("MANGA_HIRES", "1")).strip().lower() not in {
+        "0", "false", "no", "off"}
+    try:
+        scale = float(environ.get(
+            "MANGA_HIRES_SCALE",
+            environ.get("MANGA_IMAGE_SIZE_SCALE", "1.5")))
+    except (TypeError, ValueError):
+        scale = 1.5
+    try:
+        denoise = float(environ.get("MANGA_HIRES_DENOISE", "0.35"))
+    except (TypeError, ValueError):
+        denoise = 0.35
+    return {
+        "enabled": enabled,
+        "scale": max(1.0, min(1.5, scale)),
+        "denoise": max(0.1, min(0.6, denoise)),
+        "steps": 40,
+    }
+
+
+def hires_target_size(width: int, height: int, scale: float) -> tuple:
+    """hires拡大後のサイズ（8の倍数）。"""
+    return (max(64, int(width * scale) // 8 * 8),
+            max(64, int(height * scale) // 8 * 8))
+
+
+def face_detail_config(environ=None) -> dict:
+    """ADetailer方式（顔だけ切り抜いて描き直す）の設定。
+
+    MANGA_FACE_DETAIL=0で無効、MANGA_FACE_DETAIL_DENOISE
+    （0.1〜0.6、既定0.35）。切り抜きは768pxへ拡大して描き直す。
+    """
+    environ = os.environ if environ is None else environ
+    enabled = str(environ.get("MANGA_FACE_DETAIL", "1")).strip().lower() not in {
+        "0", "false", "no", "off"}
+    try:
+        denoise = float(environ.get("MANGA_FACE_DETAIL_DENOISE", "0.35"))
+    except (TypeError, ValueError):
+        denoise = 0.35
+    return {
+        "enabled": enabled,
+        "denoise": max(0.1, min(0.6, denoise)),
+        "steps": 30,
+        "size": 768,
+    }
+
+
+def should_accept_refined(before_score, after_score, tolerance: float = 5.0) -> bool:
+    """hires/顔描き直しの採用判定。採点が大きく下がったら差し戻す。"""
+    if before_score is None or after_score is None:
+        return True
+    return after_score >= before_score - tolerance
+
+
 # 候補採点で幾何監査の警告コードにかける減点。
 CANDIDATE_AUDIT_PENALTIES = {
     "split_face": 45,
@@ -1659,13 +1723,9 @@ def generate_panel_images(
             frame_width, frame_height = aspects.get(panel_number, (0, 0))
             image_width, image_height = panel_image_size(frame_width, frame_height)
             scale = STAGE_CONFIG[stage]["size_scale"]
-            # 解像度引き上げの検証用。SDXLのネイティブ（約1MP）を超えると
-            # 人物重複に注意。ユーザー了承で既定1.5倍（生成時間約2倍）、上限1.5。
-            try:
-                size_scale = float(environ.get("MANGA_IMAGE_SIZE_SCALE", "1.5"))
-            except (TypeError, ValueError):
-                size_scale = 1.5
-            scale *= max(1.0, min(1.5, size_scale))
+            # 候補生成は等倍（SDXLネイティブ）で行う。1.5倍直接生成は
+            # 構図が崩れたため、拡大は採用候補へのhires img2imgで行う
+            # （hires_config参照。旧MANGA_IMAGE_SIZE_SCALEはhires倍率）。
             if scale != 1.0:
                 image_width = max(64, int(image_width * scale) // 8 * 8)
                 image_height = max(64, int(image_height * scale) // 8 * 8)
@@ -1768,7 +1828,8 @@ def generate_panel_images(
                         generator=generator,
                         **reference_kwargs,
                     )
-                finished = output.images[0]
+                raw_image = output.images[0]
+                finished = raw_image
                 if mode == "monochrome":
                     finished = apply_monochrome_finish(finished)
                 if total_candidates > 1:
@@ -1789,7 +1850,7 @@ def generate_panel_images(
                     "image_path": str(cand_path) if cand_path else None,
                 })
                 if best is None or (scored["score"] or 0) > (best[0]["score"] or 0):
-                    best = (scored, finished, cand_seed, used_img2img)
+                    best = (scored, finished, cand_seed, used_img2img, raw_image)
                 # 満点候補が出たら残りは生成しない（無駄な時間を避ける）。
                 if scored["score"] is not None and scored["score"] >= 100:
                     break
@@ -1803,7 +1864,121 @@ def generate_panel_images(
                         and candidate_limit < 6
                         and best is not None and (best[0]["score"] or 0) < 90):
                     candidate_limit = 6
-            scored, finished, chosen_seed, used_img2img = best
+            scored, finished, chosen_seed, used_img2img, raw_image = best
+            # hires方式＋顔描き直し（final段階のみ）。等倍で確定した
+            # 構図を保ったまま、採用候補だけを低denoise img2imgで
+            # 1.5倍へ拡大し、顔切り抜きを768pxで描き直して戻す。
+            # 採点が大きく下がったら差し戻す（構図崩れの保険）。
+            refine_info = {"hires": False, "hires_scale": 1.0,
+                           "face_detail": 0, "refined_score": scored["score"]}
+            if stage == "final":
+                from PIL import Image as PILImage
+                hires = hires_config(environ)
+                detail_cfg = face_detail_config(environ)
+                img2img_pipeline = None
+
+                def _img2img_pipeline():
+                    nonlocal img2img_pipeline, img2img_class
+                    if img2img_pipeline is None:
+                        if img2img_class is None:
+                            from diffusers import (
+                                StableDiffusionXLImg2ImgPipeline as img2img_class)
+                        img2img_pipeline = img2img_class(**pipeline.components)
+                        enable_vae_tiling(img2img_pipeline)
+                    return img2img_pipeline
+
+                def _finish(image):
+                    if mode == "monochrome":
+                        return apply_monochrome_finish(image)
+                    return image
+
+                def _rescore(image):
+                    return score_candidate_image(
+                        image, expected_count, composition, prompt=prompt)
+
+                before = scored if scored["score"] is not None else _rescore(finished)
+                if hires["enabled"] and hires["scale"] > 1.0:
+                    target = hires_target_size(
+                        finished.width, finished.height, hires["scale"])
+                    try:
+                        base = raw_image.convert("RGB").resize(
+                            target, PILImage.Resampling.LANCZOS)
+                        generator = torch_module.Generator(
+                            device=device).manual_seed(chosen_seed + 777)
+                        output = _img2img_pipeline()(
+                            prompt=prompt,
+                            negative_prompt=negative,
+                            image=base,
+                            strength=hires["denoise"],
+                            num_inference_steps=hires["steps"],
+                            guidance_scale=guidance_scale(environ),
+                            generator=generator,
+                            **reference_kwargs,
+                        )
+                        refined = _finish(output.images[0])
+                        after = _rescore(refined)
+                        if should_accept_refined(before["score"], after["score"]):
+                            finished = refined
+                            before = after
+                            refine_info["hires"] = True
+                        else:
+                            # 崩れたら構図そのままの単純拡大に差し戻す。
+                            finished = finished.resize(
+                                target, PILImage.Resampling.LANCZOS)
+                        refine_info["hires_scale"] = hires["scale"]
+                    except Exception:
+                        pass
+                if detail_cfg["enabled"] and expected_count > 0:
+                    try:
+                        lettering = _import_sibling("lettering")
+                        boxes = lettering.detect_face_boxes(
+                            finished.convert("RGB"))
+                        plan = face_detail_plan(
+                            boxes, finished.width, finished.height)
+                        detailed = finished
+                        done = 0
+                        for index, item in enumerate(plan[:expected_count]):
+                            crop_box = item["crop"]
+                            crop = detailed.convert("RGB").crop(crop_box).resize(
+                                (detail_cfg["size"], detail_cfg["size"]),
+                                PILImage.Resampling.LANCZOS)
+                            generator = torch_module.Generator(
+                                device=device).manual_seed(
+                                    chosen_seed + 888 + index)
+                            output = _img2img_pipeline()(
+                                prompt=(
+                                    "monochrome manga, detailed face, "
+                                    "sharp eyes, clean ink line art, "
+                                    "smooth gray tones"
+                                    if mode == "monochrome" else
+                                    "detailed face, sharp eyes, clean line art"),
+                                negative_prompt=negative,
+                                image=crop,
+                                strength=detail_cfg["denoise"],
+                                num_inference_steps=detail_cfg["steps"],
+                                guidance_scale=guidance_scale(environ),
+                                generator=generator,
+                                **reference_kwargs,
+                            )
+                            patch = _finish(output.images[0])
+                            detailed = paste_face_detail(
+                                detailed, patch, crop_box)
+                            done += 1
+                        if done:
+                            after = _rescore(detailed)
+                            if should_accept_refined(
+                                    before["score"], after["score"]):
+                                finished = detailed
+                                before = after
+                                refine_info["face_detail"] = done
+                    except Exception:
+                        pass
+                refine_info["refined_score"] = before["score"]
+                try:
+                    if device == "mps":
+                        torch_module.mps.empty_cache()
+                except Exception:
+                    pass
             suffix = STAGE_CONFIG[stage]["suffix"]
             image_path = output_dir / "panel-{}{}.png".format(panel_number, suffix)
             finished.save(image_path)
@@ -1812,9 +1987,15 @@ def generate_panel_images(
                 "prompt": prompt,
                 "seed": chosen_seed,
                 "image_path": str(image_path),
-                "width": image_width,
-                "height": image_height,
+                "width": finished.width,
+                "height": finished.height,
+                "base_width": image_width,
+                "base_height": image_height,
                 "img2img": used_img2img,
+                "hires": refine_info["hires"],
+                "hires_scale": refine_info["hires_scale"],
+                "face_detail": refine_info["face_detail"],
+                "refined_score": refine_info["refined_score"],
                 "reference_image": reference_path,
                 "candidates": candidate_records,
                 "candidate_score": scored["score"],
