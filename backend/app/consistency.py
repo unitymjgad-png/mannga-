@@ -74,6 +74,31 @@ def monochrome_tone_text(text):
     return pattern.sub(replace, result)
 
 
+def strong_hair_tone_text(text):
+    """明度指定の髪タグをモデルが知る強い語へ置換する（モノクロ用）。
+
+    light-toned hair は学習データにほぼ無い造語で、候補6枚でも
+    暗髪化した。white hair / black hair は Illustrious 系が強く
+    学習しているタグで、モノクロではそのまま明度指定になる。
+    medium は中間トーンを保つため置換しない。
+    """
+    result = str(text or "")
+    length = r"(long|short|medium|straight|wavy|curly)"
+    for tone, word in (("medium-dark-toned", "dark brown"),
+                       ("light-toned", "white"),
+                       ("dark-toned", "black")):
+        # "light-toned long hair" と "long light-toned hair" の両語順
+        result = re.sub(
+            r"\b{}\s+(?:{}\s+)?hair\b".format(tone, length),
+            lambda m, w=word: "{} {}hair".format(w, (m.group(1) + " ") if m.group(1) else ""),
+            result, flags=re.I)
+        result = re.sub(
+            r"\b{}\s+{}\s+hair\b".format(length, tone),
+            lambda m, w=word: "{} {} hair".format(w, m.group(1)),
+            result, flags=re.I)
+    return result
+
+
 def hair_tone_of(text):
     """髪タグの明度区分（light/medium/dark）を返す。無ければ空文字。
 
