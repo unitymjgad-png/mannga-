@@ -235,8 +235,10 @@ def detect_hair(a, editable, faces) -> np.ndarray:
     lum = 0.299 * r + 0.587 * g + 0.114 * b
     mx = a.max(axis=2)
     zone, _ = _zones(editable.shape, faces)
-    return (editable & zone & (r >= g - 2) & (g >= b - 8)
-            & (r - b > 6) & (_sat(a) > 0.09)
+    warm = (r >= g - 2) & (g >= b - 8) & (r - b > 6) & (_sat(a) > 0.09)
+    # モノクロ生成ページの黒髪: 無彩色で暗いピクセルも髪として拾う
+    neutral_dark = (_sat(a) <= 0.18) & (mx < 115) & (lum < 105)
+    return (editable & zone & (warm | neutral_dark)
             & (mx >= 8) & (mx < 205) & (lum < 168))
 
 
@@ -244,8 +246,10 @@ def detect_eyes(a, editable, faces) -> np.ndarray:
     """目の帯の中の青い虹彩。ハイライト（白）は残る。"""
     r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
     _, eye_zone = _zones(editable.shape, faces)
-    return (editable & eye_zone & (b > 55) & (b > r + 14) & (b > g + 4)
-            & (_sat(a) > 0.20))
+    blue = (b > 55) & (b > r + 14) & (b > g + 4) & (_sat(a) > 0.20)
+    # モノクロの黒目: 目の帯の中の暗い無彩色ピクセル
+    dark_iris = (_sat(a) <= 0.25) & (a.max(axis=2) < 95)
+    return editable & eye_zone & (blue | dark_iris)
 
 
 def _hsv_rgb_single_hue(ht, s_new, v_new):
@@ -340,8 +344,8 @@ def apply_face_swap(image: Image.Image, faces: list[Rect],
     protect = protection_mask(img, panels)
     editable = head_mask(img.size, faces, protect)
     a = np.asarray(img).astype(np.float32)
-    hair_mask = detect_hair(a, editable, faces)
-    eye_mask = detect_eyes(a, editable, faces) & ~hair_mask
+    eye_mask = detect_eyes(a, editable, faces)
+    hair_mask = detect_hair(a, editable, faces) & ~eye_mask
     out = _apply_normalized(a, hair_mask, faces,
                             parse_color(hair_color), hair_strength)
     out = _apply_normalized(out, eye_mask, faces,
