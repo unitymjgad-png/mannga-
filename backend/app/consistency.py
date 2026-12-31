@@ -136,7 +136,7 @@ _APPEARANCE_KEYWORDS = (
 )
 
 
-def compress_design_tags(must_keep, body, max_tags=6, max_words=16):
+def compress_design_tags(must_keep, body, max_tags=5, max_words=12):
     """キャラ設計を短いタグ列に圧縮する。
 
     must_keep を優先し、design 本文からは外見キーワードを含む短い句だけを
@@ -150,7 +150,13 @@ def compress_design_tags(must_keep, body, max_tags=6, max_words=16):
     def add(tag):
         nonlocal words
         key = tag.lower()
-        if key in seen or len(tags) >= max_tags:
+        if not key or key in seen or len(tags) >= max_tags:
+            return
+        # 包含関係の重複タグは落とす（例: white long hair があるのに
+        # white hair を重ねるとトークンを浪費する。実機プロンプトで確認）。
+        key_words = set(key.split())
+        if any(key_words <= set(t.lower().split())
+               or set(t.lower().split()) <= key_words for t in tags):
             return
         count = len(tag.split())
         if words + count > max_words:
