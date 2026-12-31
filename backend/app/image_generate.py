@@ -1203,13 +1203,13 @@ def face_detail_plan(boxes, width: int, height: int, pad_ratio: float = 0.6):
     """ADetailer方式の土台: 顔ごとに切り抜き範囲と拡大率を決める。
 
     顔ボックスを pad_ratio 分広げて正方形にし、枠内に収める。
-    小さすぎる顔（枠高さ6%未満）と大きすぎる顔（50%超）は対象外。
+    小さすぎる顔（枠高さ6%未満）と大きすぎる顔（70%超）は対象外。
     戻り値: [{box, crop, upscale}]（cropは元画像座標）。
     """
     plan = []
     for x0, y0, x1, y1 in boxes or []:
         w, h = x1 - x0, y1 - y0
-        if h < height * 0.06 or h > height * 0.50 or w <= 0:
+        if h < height * 0.06 or h > height * 0.70 or w <= 0:
             continue
         side = max(w, h) * (1 + 2 * pad_ratio)
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
@@ -1923,7 +1923,9 @@ def generate_panel_images(
                             from diffusers import (
                                 StableDiffusionXLImg2ImgPipeline as img2img_class)
                         img2img_pipeline = img2img_class(**pipeline.components)
-                        enable_vae_tiling(img2img_pipeline)
+                        # VAEタイリング有効だとMPS img2imgが
+                        # view/reshapeエラーになる（実機単体検証:
+                        # タイリングなし1536x960は成功）。付けない。
                     return img2img_pipeline
 
                 def _finish(image):
