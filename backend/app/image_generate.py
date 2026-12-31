@@ -10,6 +10,8 @@ import requests
 
 NEGATIVE_PROMPT = (
     "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, "
+    "halftone dots, screentone dots, moire, grid pattern, checkerboard, scanlines, "
+    "screen pattern, dither pattern, noisy, grainy, dirty, smudged, "
     "color, colored, full color, colorful, saturated colors, rainbow, neon, colored hair, skin color, "
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
     "gibberish text, fake text, pseudo text, alphabet, kanji, hiragana, katakana, "
@@ -39,11 +41,11 @@ STAGE_CONFIG = {
     },
     "line": {
         "steps": 24, "size_scale": 1.0, "suffix": "-line", "strength": 0.6, "prev": "draft",
-        "style": "monochrome manga line art, clean ink outlines, detailed hair strands, minimal screentone, white background areas",
+        "style": "monochrome manga line art, clean ink outlines, detailed hair strands, smooth gray tones, white background areas",
     },
     "final": {
-        "steps": 35, "size_scale": 1.0, "suffix": "", "strength": 0.5, "prev": "line",
-        "style": "monochrome anime illustration, Japanese manga ink style, crisp black line art, screentone shading",
+        "steps": 40, "size_scale": 1.0, "suffix": "", "strength": 0.5, "prev": "line",
+        "style": "monochrome anime illustration, Japanese manga ink style, crisp black line art, smooth gray tone shading, clean white areas",
     },
 }
 STAGES = tuple(STAGE_CONFIG)
@@ -51,7 +53,7 @@ STAGES = tuple(STAGE_CONFIG)
 # ユーザー決定（2026-12-31）: モノクロ漫画でよい。既定はモノクロ。
 # カラーは表紙・見せ場用に MANGA_COLOR_MODE=color で残す。
 COLOR_MODES = ("monochrome", "color")
-MONOCHROME_PROMPT = "monochrome, grayscale, screentone, no color"
+MONOCHROME_PROMPT = "monochrome, grayscale, smooth gray tones, no color"
 MONOCHROME_NEGATIVE = "color, colored, full color, colorful, colored hair, skin color, saturated colors"
 
 
@@ -64,12 +66,43 @@ def color_mode(environ=None) -> str:
 
 
 def apply_monochrome_finish(image):
-    """仕上げ: グレースケール化＋コントラスト＋階調を落としてトーンらしくする。"""
-    from PIL import Image, ImageOps
-    gray = ImageOps.autocontrast(image.convert("L"), cutoff=1)
-    # 階調を6bit相当に落とし、ベタ・トーン・白の読み分けを強める
-    gray = ImageOps.posterize(gray, 6)
+    """仕上げ: グレースケール化＋黒締め・白飛ばし＋軽いシャープネス。
+
+    以前は posterize 6bit で階調を落としていたが、格子状アーティ
+    ファクトとグレー潰れ・低コントラストが目立った（ユーザー指摘）。
+    階調は落とさず、中央付近を軸にコントラストを上げて黒を締め
+    白を飛ばし、メディアンフィルタで細かい格子・ノイズを均す。
+    """
+    from PIL import ImageFilter
+    gray = image.convert("L").filter(ImageFilter.MedianFilter(3))
+    lut = []
+    for i in range(256):
+        x = i / 255.0
+        y = (x - 0.52) * 1.32 + 0.52
+        lut.append(int(max(0.0, min(1.0, y)) * 255 + 0.5))
+    gray = gray.point(lut)
+    gray = gray.filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
     return gray.convert("RGB")
+
+
+def grid_artifact_penalty(image) -> float:
+    """格子・モアレ状アーティファクトの強さ（候補採点の減点）。
+
+    行・列平均輝度の隣接差が大きいほど周期的な格子が強い。
+    実機の格子コマは合計約24、きれいな設定画は約6だった。
+    10を超えた分を2倍して最大30点減点する。
+    """
+    gray = image.convert("L").resize((256, 256))
+    pixels = list(gray.getdata())
+    rows = [pixels[i * 256:(i + 1) * 256] for i in range(256)]
+    row_means = [sum(r) / 256 for r in rows]
+    col_means = [sum(rows[i][j] for i in range(256)) / 256 for j in range(256)]
+
+    def alternation(means):
+        return sum(abs(means[i] - means[i - 1]) for i in range(1, len(means))) / 255
+
+    excess = alternation(row_means) + alternation(col_means) - 10.0
+    return max(0.0, min(30.0, excess * 2.0))
 
 ROUGH_NEGATIVE_PROMPT = (
     "text, letters, numbers, watermark, signature, caption, speech bubble, "
@@ -697,7 +730,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         raise ValueError("画像生成段階はrough/draft/line/finalにしてください")
     style = STAGE_CONFIG[stage]["style"]
     if mode == "color":
-        style = style.replace("monochrome ", "").replace("screentone shading", "soft cel shading")
+        style = style.replace("monochrome ", "").replace("smooth gray tone shading", "soft cel shading")
     elif mode != "monochrome":
         raise ValueError("MANGA_COLOR_MODEはmonochromeかcolorにしてください")
     fixed_blocks = []
@@ -735,7 +768,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
     # 定型句は重複を落として短くする。品質タグとモノクロ指定は
     # style 側と重なるため入れず、トークンを固定・描写へ回す。
     if stage == "final" and mode == "monochrome":
-        style = "monochrome, grayscale, Japanese manga ink style, screentone, no color"
+        style = "monochrome, grayscale, Japanese manga ink style, smooth gray tones, no color"
     parts = [
         *head_parts,
         *fixed_blocks,
@@ -764,7 +797,7 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         ]
         compact_blocks = [_compact_block(block) for block in fixed_blocks]
         compact_tail = (
-            "monochrome manga ink, screentone, no text"
+            "monochrome manga ink, smooth gray tones, no text"
             if mode == "monochrome" else
             "full color anime, no text"
         )
@@ -1040,6 +1073,15 @@ def score_candidate_image(image, expected_count: int = 0,
                                  "message": "髪の明暗がキャラ間で入れ替わっている疑い"})
     for warning in warnings:
         score -= CANDIDATE_AUDIT_PENALTIES.get(warning.get("code"), 15)
+    # 格子・モアレが強い候補を避ける（screentone指定で実機発生）。
+    try:
+        grid_penalty = grid_artifact_penalty(image)
+        if grid_penalty > 0:
+            score -= grid_penalty
+            warnings.append({"code": "grid_artifact",
+                             "message": "格子状アーティファクトが強い"})
+    except Exception:
+        pass
     # 階調が潰れた候補（真っ白・真っ黒寄り）を避ける。
     try:
         gray = image.convert("L")
@@ -1289,7 +1331,7 @@ def build_reference_prompt(design: dict) -> str:
         "upper body portrait, waist up, facing viewer, neutral expression, "
         "plain white background, fully clothed, outfit clearly visible, "
         "hairstyle clearly visible, monochrome manga ink style, "
-        "clean finished line art, screentone shading, "
+        "clean finished line art, smooth gray tone shading, "
         "character design sheet, no text",
     ]
     prompt = ", ".join(part for part in parts if part)
@@ -1549,6 +1591,13 @@ def generate_panel_images(
             frame_width, frame_height = aspects.get(panel_number, (0, 0))
             image_width, image_height = panel_image_size(frame_width, frame_height)
             scale = STAGE_CONFIG[stage]["size_scale"]
+            # 解像度引き上げの検証用。SDXLのネイティブ（約1MP）を超えると
+            # 人物重複が出やすいため既定は1.0、上限1.5。
+            try:
+                size_scale = float(environ.get("MANGA_IMAGE_SIZE_SCALE", "1.0"))
+            except (TypeError, ValueError):
+                size_scale = 1.0
+            scale *= max(1.0, min(1.5, size_scale))
             if scale != 1.0:
                 image_width = max(64, int(image_width * scale) // 8 * 8)
                 image_height = max(64, int(image_height * scale) // 8 * 8)
