@@ -1,3 +1,5 @@
+import base64
+import io
 import os
 import json
 import subprocess
@@ -16,6 +18,9 @@ from .db import Database
 from .jobs import SerialJobQueue
 from .models import (
     CharacterConceptRequest,
+    FaceSwapDetectRequest,
+    FaceSwapFacesUpdate,
+    FaceSwapRequest,
     DialogueRewriteRequest,
     LayoutRequest,
     LetteringUpdate,
@@ -48,6 +53,7 @@ from .dataset import export_adaption_csv
 from .quality import check_scenario_quality, quality_score
 from .director import director_plan
 from .integrations import check_image_backend, check_ollama
+from . import face_swap as face_swap_module
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1150,6 +1156,214 @@ def delete_work(work_id: str):
             cleanup_errors.append("{}: {}".format(path.name, error))
     return {"deleted": True, "cleanup_errors": cleanup_errors}
 
+
+
+# ---------------------------------------------------------- 顔変更（追加機能）
+# 既存の生成フローには触れない追加段階。土台ページ（またはアップロード
+# 画像）の髪色・目の色だけを差し替え、吹き出し・セリフ・構図は変えない。
+# 最終目標「別イラストを入れてヒロインを変更」の第一段階として、
+# 参照イラストから髪色・目の色を抽出して適用できる。
+
+def _face_swap_dir(work_id: str) -> Path:
+    path = OUTPUT_DIR / "works" / work_id / "face-swap"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _decode_image_base64(value: str):
+    from PIL import Image as PILImage
+    raw = value.split(",", 1)[-1] if value.startswith("data:") else value
+    try:
+        data = base64.b64decode(raw, validate=True)
+        image = PILImage.open(io.BytesIO(data))
+        image.load()
+    except Exception as error:
+        raise HTTPException(status_code=422,
+                            detail="画像を読み取れませんでした") from error
+    return image.convert("RGB")
+
+
+def _face_swap_source(work_id: str, page_no: int, source_b64: str):
+    """土台画像を返す。アップロードがあれば保存してそれを使う。"""
+    if source_b64:
+        image = _decode_image_base64(source_b64)
+        path = _face_swap_dir(work_id) / f"page-{page_no}-base.png"
+        image.save(path)
+        return path, image
+    page = database.get_page(work_id, page_no)
+    if not page or not Path(page["image_path"]).exists():
+        raise HTTPException(
+            status_code=404,
+            detail="土台ページがありません（先に漫画生成するか画像を入れてください）")
+    from PIL import Image as PILImage
+    return Path(page["image_path"]), PILImage.open(page["image_path"]).convert("RGB")
+
+
+def _saved_face_rects(work_id: str, page_no: int) -> list:
+    path = _face_swap_dir(work_id) / f"page-{page_no}-faces.json"
+    if not path.exists():
+        return []
+    try:
+        return [face_swap_module.rect_from_dict(item)
+                for item in json.loads(path.read_text(encoding="utf-8"))]
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return []
+
+
+def _save_face_rects(work_id: str, page_no: int, faces: list) -> None:
+    path = _face_swap_dir(work_id) / f"page-{page_no}-faces.json"
+    path.write_text(json.dumps([f.to_dict() for f in faces],
+                               ensure_ascii=False), encoding="utf-8")
+
+
+@app.post("/api/face-swap/start")
+def face_swap_start():
+    """入口「既存漫画の顔を変えますか」用の単独開始。空の作品を作る。"""
+    work = database.create_work(
+        "顔変更（追加機能）",
+        {"genre": "顔変更", "synopsis": "既存漫画の顔を変更する"})
+    return {"work": work}
+
+
+@app.get("/api/face-swap/presets")
+def face_swap_presets():
+    return {"presets": {name: {"hair_color": hair, "eye_color": eyes}
+                        for name, (hair, eyes)
+                        in face_swap_module.PRESETS.items()}}
+
+
+@app.post("/api/works/{work_id}/face-swap/detect")
+def face_swap_detect(work_id: str, request: FaceSwapDetectRequest):
+    if not database.get_work(work_id):
+        raise HTTPException(status_code=404, detail="Work not found")
+    _, image = _face_swap_source(work_id, request.page_no,
+                                 request.source_image_base64)
+    faces = face_swap_module.detect_faces(image)
+    if faces:
+        _save_face_rects(work_id, request.page_no, faces)
+    return {
+        "page_no": request.page_no,
+        "image_size": list(image.size),
+        "faces": [f.to_dict() for f in faces],
+        "panels": [p.to_dict() for p in face_swap_module.detect_panels(image)],
+        "note": ("顔を検出しました" if faces else
+                 "顔を検出できませんでした。矩形を手動で指定してください"),
+    }
+
+
+@app.put("/api/works/{work_id}/face-swap/faces")
+def face_swap_update_faces(work_id: str, update: FaceSwapFacesUpdate):
+    if not database.get_work(work_id):
+        raise HTTPException(status_code=404, detail="Work not found")
+    faces = [face_swap_module.Rect(f.x0, f.y0, f.x1, f.y1, "manual")
+             for f in update.faces if f.x1 > f.x0 and f.y1 > f.y0]
+    _save_face_rects(work_id, update.page_no, faces)
+    return {"page_no": update.page_no,
+            "faces": [f.to_dict() for f in faces]}
+
+
+@app.post("/api/works/{work_id}/face-swap/reference")
+def face_swap_reference(work_id: str, request: FaceSwapRequest):
+    """参照イラストから髪色・目の色を抽出する（ヒロイン変更の入力）。"""
+    if not database.get_work(work_id):
+        raise HTTPException(status_code=404, detail="Work not found")
+    if not request.reference_image_base64:
+        raise HTTPException(status_code=422, detail="参照イラストがありません")
+    image = _decode_image_base64(request.reference_image_base64)
+    return face_swap_module.extract_reference_attributes(image)
+
+
+def _run_face_swap_job(work_id: str, job_id: str,
+                       request: FaceSwapRequest) -> None:
+    try:
+        database.update_job(job_id, "running", 10)
+        _, image = _face_swap_source(work_id, request.page_no,
+                                     request.source_image_base64)
+        faces = [face_swap_module.Rect(f.x0, f.y0, f.x1, f.y1, f.source)
+                 for f in request.faces]
+        if not faces:
+            faces = _saved_face_rects(work_id, request.page_no)
+        if not faces:
+            faces = face_swap_module.detect_faces(image)
+        hair_color, eye_color = request.hair_color, request.eye_color
+        reference = None
+        if request.reference_image_base64:
+            reference = face_swap_module.extract_reference_attributes(
+                _decode_image_base64(request.reference_image_base64))
+            hair_color = hair_color or reference.get("hair_color") or ""
+            eye_color = eye_color or reference.get("eye_color") or ""
+        if request.preset:
+            preset = face_swap_module.PRESETS.get(request.preset)
+            if not preset:
+                raise ValueError(f"unknown preset: {request.preset}")
+            hair_color = hair_color or preset[0]
+            eye_color = eye_color or preset[1]
+        hair_color = hair_color or face_swap_module.PRESETS["blonde_red"][0]
+        eye_color = eye_color or face_swap_module.PRESETS["blonde_red"][1]
+        database.update_job(job_id, "running", 50)
+        result = face_swap_module.apply_face_swap(
+            image, faces, hair_color, eye_color,
+            hair_strength=request.hair_strength,
+            eye_strength=request.eye_strength)
+        out_dir = _face_swap_dir(work_id)
+        result_path = out_dir / f"page-{request.page_no}-result.png"
+        result.image.save(result_path)
+        metrics = dict(result.metrics)
+        metrics["reference"] = reference
+        metrics["faces_rects"] = [f.to_dict() for f in faces]
+        (out_dir / f"page-{request.page_no}-result.json").write_text(
+            json.dumps(metrics, ensure_ascii=False), encoding="utf-8")
+        _save_face_rects(work_id, request.page_no, faces)
+        database.update_job(job_id, "done", 100)
+    except Exception as error:  # ジョブ失敗として記録し、アプリは止めない
+        database.update_job(job_id, "failed", 0, str(error))
+
+
+@app.post("/api/works/{work_id}/face-swap")
+def face_swap_apply(work_id: str, request: FaceSwapRequest):
+    if not database.get_work(work_id):
+        raise HTTPException(status_code=404, detail="Work not found")
+    job = database.create_job(work_id, "face_swap")
+    job_queue.submit(
+        lambda: _run_face_swap_job(work_id, job["id"], request))
+    return {"job": job, "page_no": request.page_no}
+
+
+@app.get("/api/works/{work_id}/face-swap/result")
+def face_swap_result(work_id: str, page_no: int = 1):
+    path = _face_swap_dir(work_id) / f"page-{page_no}-result.json"
+    image_path = _face_swap_dir(work_id) / f"page-{page_no}-result.png"
+    if not path.exists() or not image_path.exists():
+        raise HTTPException(status_code=404, detail="顔変更の結果がありません")
+    return {"page_no": page_no,
+            "metrics": json.loads(path.read_text(encoding="utf-8")),
+            "image_url": f"/api/works/{work_id}/face-swap/image?page_no={page_no}"}
+
+
+@app.get("/api/works/{work_id}/face-swap/image")
+def face_swap_image(work_id: str, page_no: int = 1):
+    image_path = _face_swap_dir(work_id) / f"page-{page_no}-result.png"
+    if not image_path.exists():
+        raise HTTPException(status_code=404, detail="顔変更の結果がありません")
+    return FileResponse(str(image_path), media_type="image/png")
+
+
+@app.post("/api/works/{work_id}/face-swap/apply")
+def face_swap_commit(work_id: str, request: FaceSwapDetectRequest):
+    """顔変更の結果を完成ページへ反映する（明示操作時のみ）。"""
+    page = database.get_page(work_id, request.page_no)
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+    result_path = (_face_swap_dir(work_id)
+                   / f"page-{request.page_no}-result.png")
+    if not result_path.exists():
+        raise HTTPException(status_code=404, detail="顔変更の結果がありません")
+    target = Path(page["image_path"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(result_path.read_bytes())
+    saved = database.save_page(work_id, request.page_no,
+                               page.get("template_id", ""), str(target))
+    return {"page": saved}
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str):
