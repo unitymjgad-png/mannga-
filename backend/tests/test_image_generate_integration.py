@@ -783,3 +783,14 @@ def test_final_stage_does_not_chain_stale_line_by_default(tmp_path):
     # 連鎖時strengthは0.75〜0.85
     for stage in ("draft", "line", "final"):
         assert 0.75 <= image_generate.STAGE_CONFIG[stage]["strength"] <= 0.85
+
+
+def test_pixel_face_boxes_converts_normalized():
+    boxes = image_generate.pixel_face_boxes(
+        [(0.4, 0.1, 0.6, 0.4)], 1000, 800)
+    assert boxes == [(400.0, 80.0, 600.0, 320.0)]
+    plan = image_generate.face_detail_plan(boxes, 1000, 800)
+    assert len(plan) == 1
+    # ピクセル座標はそのまま
+    assert image_generate.pixel_face_boxes(
+        [(400, 80, 600, 320)], 1000, 800) == [(400.0, 80.0, 600.0, 320.0)]
