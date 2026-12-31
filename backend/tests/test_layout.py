@@ -580,3 +580,17 @@ def test_bubble_autosizing_long_text_keeps_readable_font():
     assert long_w * long_h > short_w * short_h
     assert long_font >= 16
     assert long_w <= int(540 * 0.78) + 1
+
+
+def test_fit_centering_keeps_face_and_hair():
+    from backend.app.layout import _fit_centering, _fit_transform
+    source = Image.new("RGB", (832, 832), "gray")
+    # 顔が上寄り（top=0.05）。横長枠でも髪余白込みで窓に入る。
+    faces = [(0.4, 0.05, 0.6, 0.25)]
+    _cx, cy = _fit_centering(source, 630, 310, faces)
+    _sx, _ox, offset_y = _fit_transform(source, 630, 310, faces)
+    visible = 310 / 630
+    assert offset_y <= 0.05  # 顔の上端より窓が上から始まる
+    assert offset_y + visible >= 0.25
+    # 顔なしは従来の既定中心
+    assert _fit_centering(source, 630, 310, []) == (0.5, 0.35)
