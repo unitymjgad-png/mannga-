@@ -119,6 +119,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+def repair_timeout_seconds(panel_count: int) -> int:
+    """修正再生成のタイムアウト。候補選択（最大6枚/コマ）では
+    5コマで15分を超え、固定900秒で失敗した（実機）。コマ数に
+    比例させ、通常生成と同じ上限21600秒で頭打ちにする。"""
+    return min(21600, max(900, 1200 * max(1, panel_count)))
+
+
 FRONTEND_DIR = ROOT / "frontend"
 
 
@@ -881,7 +888,7 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     command,
                     capture_output=True,
                     text=True,
-                    timeout=900,
+                    timeout=repair_timeout_seconds(len(target_panel_numbers)),
                 )
                 if repaired.returncode != 0:
                     raise RuntimeError(
