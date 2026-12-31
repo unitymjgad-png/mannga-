@@ -557,9 +557,11 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         # 髪色タグはコマごとに明暗が揺れる。固定ブロックと描写の両方を
         # 明度指定へ変換し、単独コマと複数コマの髪トーンを揃える。
         try:
-            tone = _import_sibling("consistency").monochrome_tone_text
-            fixed_blocks = [tone(block) for block in fixed_blocks]
-            description = tone(description)
+            consistency = _import_sibling("consistency")
+            tone = consistency.monochrome_tone_text
+            strong = consistency.strong_hair_tone_text
+            fixed_blocks = [strong(tone(block)) for block in fixed_blocks]
+            description = strong(tone(description))
         except Exception:
             pass
     # SDXLのCLIPは約77トークンで切れるため、人数・キャラ固定・場面描写を先頭に置き、
@@ -674,6 +676,11 @@ def hair_tone_penalty(image, boxes, prompt: str = ""):
     戻り値: (減点, 顔ごとの髪輝度リスト)
     """
     tones = re.findall(r"(light|medium|dark)-toned[^,]*hair", prompt or "")
+    # 強い語へ置換した髪タグ（white hair / black hair）も明度として拾う。
+    for word, tone_name in (("white", "light"), ("black", "dark")):
+        tones += [tone_name] * len(re.findall(
+            r"\b{}\s+(?:long\s+|short\s+|medium\s+|straight\s+|wavy\s+|curly\s+)?hair\b".format(word),
+            prompt or "", flags=re.I))
     if not tones or not boxes:
         return 0.0, []
     gray = image.convert("L")
@@ -921,7 +928,7 @@ def reference_images_for_panel(panel: dict, scenario: dict, output_dir):
     return paths
 
 
-def composite_reference_images(images):
+def composite_reference_images(images, tones=None):
     """複数キャラの設定画を横並び1枚に合成する。
 
     複数キャラコマでIP-Adapterを切ると髪型が揺れる。単一参照を渡すと
@@ -929,7 +936,13 @@ def composite_reference_images(images):
     両方の特徴が埋め込みに入り、構図の引っ張りも抑えられる想定。
     """
     from PIL import Image as PILImage
-    crops = [crop_reference_image(img.convert("RGB")) for img in images]
+    tones = list(tones or [])
+    crops = [
+        emphasize_reference_tone(
+            crop_reference_image(img.convert("RGB")),
+            tones[index] if index < len(tones) else "")
+        for index, img in enumerate(images)
+    ]
     if len(crops) == 1:
         return crops[0]
     side = 512
@@ -963,8 +976,10 @@ def build_reference_prompt(design: dict) -> str:
     # 設定画もモノクロ生成のため、コマ側と同じ明度変換を通す。
     # 変換しないと参照画像の髪トーンとコマの髪トーンがずれる。
     try:
-        tone = _import_sibling("consistency").monochrome_tone_text
-        body, must_keep = tone(body), tone(must_keep)
+        consistency = _import_sibling("consistency")
+        tone = consistency.monochrome_tone_text
+        strong = consistency.strong_hair_tone_text
+        body, must_keep = strong(tone(body)), strong(tone(must_keep))
     except Exception:
         pass
     parts = [
@@ -997,6 +1012,38 @@ def crop_reference_image(image):
     side = min(width, int(height * 0.62))
     left = max(0, (width - side) // 2)
     return image.crop((left, 0, left + side, side))
+
+
+def emphasize_reference_tone(image, tone):
+    """設定画の明度を髪トーン方向へ寄せてIP-Adapter参照に使う。
+
+    設定画自体の髪が中間トーンだと、参照scaleを上げても生成側の
+    髪明度が暗側へ流れた。light は影を持ち上げ、dark は沈める
+    ガンマ補正で、参照埋め込みの明度信号を強める。
+    """
+    gamma = {"light": 0.65, "dark": 1.5}.get(str(tone or ""))
+    if gamma is None:
+        return image
+    lut = [min(255, int(255 * ((i / 255.0) ** gamma) + 0.5)) for i in range(256)]
+    return image.point(lut * len(image.getbands()))
+
+
+def reference_tones_for_panel(panel, scenario):
+    """コマ登場キャラの髪明度区分を登場順に返す。"""
+    try:
+        hair_tone_of = _import_sibling("consistency").hair_tone_of
+    except Exception:
+        return []
+    designs = {}
+    for design in (scenario or {}).get("character_designs") or []:
+        if isinstance(design, dict) and design.get("name"):
+            designs[str(design["name"])] = design
+    tones = []
+    for name in panel.get("characters") or []:
+        design = designs.get(str(name)) or {}
+        tones.append(hair_tone_of(
+            "{} {}".format(design.get("must_keep", ""), design.get("design", ""))))
+    return tones
 
 
 def generate_reference_images(
@@ -1174,8 +1221,11 @@ def generate_panel_images(
                     reference_path = reference_image_for_panel(
                         panel, scenario, output_dir, environ)
                     if reference_path:
-                        reference_kwargs["ip_adapter_image"] = crop_reference_image(
-                            PILImage.open(reference_path).convert("RGB"))
+                        tones = reference_tones_for_panel(panel, scenario)
+                        reference_kwargs["ip_adapter_image"] = emphasize_reference_tone(
+                            crop_reference_image(
+                                PILImage.open(reference_path).convert("RGB")),
+                            tones[0] if tones else "")
                         scale = ip_config["scale"]
                     else:
                         reference_kwargs["ip_adapter_image"] = PILImage.new(
@@ -1183,7 +1233,8 @@ def generate_panel_images(
                         scale = 0.0
                 elif len(reference_paths) >= char_count:
                     reference_kwargs["ip_adapter_image"] = composite_reference_images(
-                        [PILImage.open(p) for p in reference_paths])
+                        [PILImage.open(p) for p in reference_paths],
+                        tones=reference_tones_for_panel(panel, scenario))
                     scale = multi_reference_scale(environ, ip_config["scale"])
                     reference_path = "+".join(reference_paths)
                 else:
