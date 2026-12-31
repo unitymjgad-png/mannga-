@@ -117,7 +117,7 @@ CAMERA_COMPOSITIONS = {
     # 構図句は短くし、固定ブロックと描写へトークンを回す。
     "wide_shot": "medium shot, characters clearly visible large in foreground, "
         "upper bodies visible, heads inside frame",
-    "medium_shot": "medium shot, upper body",
+    "medium_shot": "medium shot, upper body, heads inside frame",
     # 顔だけに寄ると目の巨大クローズアップになる（実機目視）。
     # 頭と肩まで入るバストアップに固定し、顔の占有率を抑える。
     "close_up_eyes": "bust portrait, head and shoulders, both eyes visible, full face in frame",
@@ -639,8 +639,8 @@ PROMPT_WORD_BUDGET = 58
 # 予算超過時に使う短い構図句。意味は CAMERA_COMPOSITIONS と同じで、
 # トークンを固定ブロックと描写へ回す。
 COMPACT_CAMERA_COMPOSITIONS = {
-    "wide_shot": "medium shot, large foreground character, upper body, head near top",
-    "medium_shot": "medium shot, upper body",
+    "wide_shot": "medium shot, large foreground character, upper body, heads inside frame",
+    "medium_shot": "medium shot, upper body, heads inside frame",
     "close_up_eyes": "bust portrait, head and shoulders, full face",
     "low_angle": "slight low angle, medium shot",
     "high_angle": "slight high angle, medium shot",
@@ -1068,6 +1068,37 @@ def _hair_extent(gray, box) -> float:
     return sum(densities) / len(densities) if densities else 0.0
 
 
+def _hair_reach(gray, box) -> float:
+    """顔脇で髪らしい描き込みが顎下どこまで届くか（顔高さ比）。
+
+    密度だけでは服や背景の描き込みと区別しにくい。ロングヘアは
+    顎下1顔高さ以上まで毛束の輪郭が続くため、到達位置も測る。
+    """
+    width, height = gray.size
+    x0, y0, x1, y1 = box
+    w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    reach = 0.0
+    for left, right in ((x0 - 0.45 * w, x0 - 0.05 * w),
+                        (x1 + 0.05 * w, x1 + 0.45 * w)):
+        box_left, box_right = max(0, int(left)), min(width, int(right))
+        box_top = max(0, int(y0 + 0.3 * h))
+        box_bottom = min(height, int(y1 + 1.8 * h))
+        if box_right <= box_left or box_bottom <= box_top:
+            continue
+        crop = gray.crop((box_left, box_top, box_right, box_bottom))
+        cw, ch = crop.size
+        if cw < 4 or ch < 4:
+            continue
+        pixels = list(crop.getdata())
+        for row in range(ch):
+            base = row * cw
+            edges = sum(1 for i in range(base + 1, base + cw)
+                        if abs(pixels[i] - pixels[i - 1]) > 30)
+            if edges / max(1, cw - 1) > 0.03:
+                reach = max(reach, (box_top + row - y1) / h)
+    return reach
+
+
 def hair_swap_penalty(image, boxes, prompt: str = "") -> float:
     """明暗が男女で入れ替わったコマを検出する。
 
@@ -1077,8 +1108,11 @@ def hair_swap_penalty(image, boxes, prompt: str = "") -> float:
     髪の伸び（描き込み密度）の順序が指定と逆なら減点する。
     """
     specs = hair_specs(prompt)
-    if len(specs) != 2 or len(boxes or []) != 2:
+    if len(specs) != 2 or len(boxes or []) < 2:
         return 0.0
+    # 残像等で顔が3件以上でも、大きい2件が本人の可能性が高い。
+    boxes = sorted(boxes, key=lambda b: (b[2]-b[0])*(b[3]-b[1]),
+                   reverse=True)[:2]
     (tone_a, len_a), (tone_b, len_b) = specs
     if tone_a == tone_b or len_a == len_b:
         return 0.0
@@ -1088,7 +1122,7 @@ def hair_swap_penalty(image, boxes, prompt: str = "") -> float:
     if "light" not in (tone_a, tone_b) or "dark" not in (tone_a, tone_b):
         return 0.0
     _penalty, luminance = hair_tone_penalty(image, boxes, prompt)
-    if len(luminance) != 2 or abs(luminance[0] - luminance[1]) < 30:
+    if len(luminance) != 2 or abs(luminance[0] - luminance[1]) < 20:
         return 0.0
     gray = image.convert("L")
     extents = [_hair_extent(gray, box) for box in boxes]
@@ -1097,9 +1131,18 @@ def hair_swap_penalty(image, boxes, prompt: str = "") -> float:
     # 指定では明髪側が長いのに、実測では暗髪側の方が伸びている等。
     # 実機では入れ替わり候補が選ばれてしまったため、閾値を下げて
     # 減点を重くし、候補選択で確実に退ける。
-    if light_len > dark_len and extents[dark_idx] > extents[light_idx] + 0.04:
-        return 35.0
-    if light_len < dark_len and extents[light_idx] > extents[dark_idx] + 0.04:
+    reaches = [_hair_reach(gray, box) for box in boxes]
+    # 密度と到達位置の両方で逆転していれば確実に入れ替わり。
+    # 片方だけでも候補選択で退ける（実機コマ5で35点でも採用された）。
+    if light_len > dark_len:
+        density_swap = extents[dark_idx] > extents[light_idx] + 0.04
+        reach_swap = reaches[dark_idx] > reaches[light_idx] + 0.25
+    else:
+        density_swap = extents[light_idx] > extents[dark_idx] + 0.04
+        reach_swap = reaches[light_idx] > reaches[dark_idx] + 0.25
+    if density_swap and reach_swap:
+        return 45.0
+    if density_swap or reach_swap:
         return 35.0
     return 0.0
 
