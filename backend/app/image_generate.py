@@ -80,17 +80,18 @@ ROUGH_NEGATIVE_PROMPT = (
 CAMERA_COMPOSITIONS = {
     # 極端な構図指定は人物不在・巨大な目・群衆化を招くため、
     # 人物がはっきり写る中景寄りに弱める（実機目視で確認）。
-    "wide_shot": "medium wide shot, characters clearly visible large in the foreground, "
-        "upper bodies and faces visible, heads fully inside the frame with clear margin "
-        "above the heads, faces in the upper third of the frame",
+    # CLIPは約77トークンで切れる（実機で130トークンの後半が切れた）。
+    # 構図句は短くし、固定ブロックと描写へトークンを回す。
+    "wide_shot": "medium wide shot, characters clearly visible, "
+        "upper bodies visible, heads inside frame",
     "medium_shot": "medium shot, upper body",
     # 顔だけに寄ると目の巨大クローズアップになる（実機目視）。
     # 頭と肩まで入るバストアップに固定し、顔の占有率を抑える。
-    "close_up_eyes": "bust portrait, head and shoulders, both eyes visible, full face in frame, face occupies less than half of the frame",
+    "close_up_eyes": "bust portrait, head and shoulders, both eyes visible, full face in frame",
     "low_angle": "slight low angle, medium shot, upper body",
     "high_angle": "slight high angle, medium shot, upper body",
     "action_blur": "medium shot, gentle motion, characters in focus",
-    "over_shoulder": "medium shot of both characters facing each other",
+    "over_shoulder": "medium shot, both characters facing each other",
     "dutch_angle": "medium shot, slightly tilted camera angle",
     "detail": "medium close-up, hands and faces visible",
 }
@@ -138,6 +139,39 @@ HEAD_CROP_NEGATIVE = (
     "faceless body, forehead cut off, chin cut off"
 )
 
+# 後ろ姿で顔が見えない崩れ（実機: コマ1が後ろ姿になり誰か分からない）。
+# 後ろ姿が演出として明示されたコマだけ例外にする。
+BACK_VIEW_NEGATIVE = (
+    "back view, from behind, back of the head, face hidden, "
+    "turned away from viewer, looking away"
+)
+
+_BACK_VIEW_MARKERS = ("後ろ姿", "後姿", "背中", "背を向け", "うしろ姿")
+
+
+def wants_back_view(panel: dict) -> bool:
+    """後ろ姿が演出として明示されたコマか。明示がなければ顔を見せる。"""
+    if str(panel.get("composition", "")) == "back_view":
+        return True
+    text = " ".join(str(panel.get(key, "") or "") for key in
+                    ("action", "scene", "expression"))
+    if any(marker in text for marker in _BACK_VIEW_MARKERS):
+        return True
+    description = str(panel.get("image_description_en", "") or "").lower()
+    return "from behind" in description or "back view" in description
+
+
+def face_visible_phrase(panel: dict) -> str:
+    """人物コマで顔を見せる指定。後ろ姿・小物寄り・風景では付けない。"""
+    if not panel.get("characters"):
+        return ""
+    if str(panel.get("composition", "")) in {
+            "detail", "object_closeup", "scenery", "establishing"}:
+        return ""
+    if wants_back_view(panel):
+        return ""
+    return "faces visible, three-quarter view"
+
 
 def composition_negative(panel: dict) -> str:
     composition = str(panel.get("composition", ""))
@@ -148,6 +182,8 @@ def composition_negative(panel: dict) -> str:
     if panel.get("characters"):
         parts.append(NO_PEOPLE_NEGATIVE)
         parts.append(HEAD_CROP_NEGATIVE)
+        if not wants_back_view(panel):
+            parts.append(BACK_VIEW_NEGATIVE)
     return ", ".join(v for v in parts if v)
 
 def _import_sibling(name):
@@ -580,10 +616,21 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         expression = _import_sibling("scene_tags").expression_prompt(panel)
     except Exception:
         expression = ""
-    parts = [
+    short_tail = (
+        "monochrome, Japanese manga ink style, screentone, one single scene, "
+        "five natural fingers, no text, no speech bubbles"
+        if mode == "monochrome" else
+        "full color anime, one single scene, five natural fingers, "
+        "no text, no speech bubbles"
+    )
+    head_parts = [
         _character_count_phrase(panel, fixed_blocks),
         CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
+        face_visible_phrase(panel),
         expression,
+    ]
+    parts = [
+        *head_parts,
         *fixed_blocks,
         description,
         "masterpiece, best quality, score_7, safe",
@@ -596,29 +643,26 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
         ),
     ]
     prompt = ", ".join(value for value in parts if value)
-    # CLIPの77トークン制限を超えると後半が切れ、人数指示と描写が競合して
-    # 顔タイル化などの崩壊が起きる。長すぎる場合は定型句を落として短縮する。
-    if len(prompt.split()) > 95:
-        short_parts = [
-            _character_count_phrase(panel, fixed_blocks),
-            CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
+    # CLIPの77トークン制限を超えると後半が切れる（実機: 85語のプロンプトが
+    # 130トークンになり場面描写が切れた）。語数×約1.3がトークン数の目安。
+    # 62語を超えたら定型句を落とし、人数・構図・顔向き・固定・描写を守る。
+    if len(prompt.split()) > 62:
+        prompt = ", ".join(value for value in [
+            *head_parts,
             *fixed_blocks,
             description,
-            "monochrome manga ink, clean line art, screentone shading, one single scene, five natural fingers, no text"
-            if mode == "monochrome" else
-            "full color anime, one single scene, no text",
-        ]
-        prompt = ", ".join(value for value in short_parts if value)
-    if len(prompt.split()) > 120:
+            short_tail,
+        ] if value)
+    if len(prompt.split()) <= 70 and "negative space" not in prompt:
+        prompt += ", negative space in the upper corner"
+    if len(prompt.split()) > 78:
         # 描写の2文目以降を落とす（キャラ固定は先頭ブロックで担保）
         first_sentence = description.split(". ")[0]
         prompt = ", ".join(value for value in [
-            _character_count_phrase(panel, fixed_blocks),
-            CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
+            *head_parts,
             *fixed_blocks,
             first_sentence,
-            "monochrome manga ink, clean line art, screentone shading, one single scene, five natural fingers, no text"
-            if mode == "monochrome" else "full color anime, one single scene, no text",
+            short_tail,
         ] if value)
     return prompt
 
@@ -672,7 +716,7 @@ CANDIDATE_AUDIT_PENALTIES = {
     "face_cropped": 35,
     "extreme_closeup": 45,
     "too_many_faces": 30,
-    "ghost_double": 35,
+    "ghost_double": 45,
 }
 
 
