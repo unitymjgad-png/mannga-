@@ -844,6 +844,16 @@ def previous_stage_image(output_dir, panel_number: int, stage: str):
     return path if path.exists() else None
 
 
+def guidance_scale(environ=None) -> float:
+    """CFG。既定6.0、MANGA_GUIDANCE_SCALEで3〜12に調整して比較できる。"""
+    environ = os.environ if environ is None else environ
+    try:
+        value = float(environ.get("MANGA_GUIDANCE_SCALE", "6.0"))
+    except (TypeError, ValueError):
+        value = 6.0
+    return max(3.0, min(12.0, value))
+
+
 def candidate_count(environ=None) -> int:
     """1コマあたりの候補数。速度より完成度の方針で複数候補から選ぶ。
 
@@ -1098,6 +1108,50 @@ def score_candidate_image(image, expected_count: int = 0,
         "warnings": [w.get("code", "") for w in warnings],
         "hair_luminance": locals().get("hair_means", []),
     }
+
+
+def face_detail_plan(boxes, width: int, height: int, pad_ratio: float = 0.6):
+    """ADetailer方式の土台: 顔ごとに切り抜き範囲と拡大率を決める。
+
+    顔ボックスを pad_ratio 分広げて正方形にし、枠内に収める。
+    小さすぎる顔（枠高さ6%未満）と大きすぎる顔（50%超）は対象外。
+    戻り値: [{box, crop, upscale}]（cropは元画像座標）。
+    """
+    plan = []
+    for x0, y0, x1, y1 in boxes or []:
+        w, h = x1 - x0, y1 - y0
+        if h < height * 0.06 or h > height * 0.50 or w <= 0:
+            continue
+        side = max(w, h) * (1 + 2 * pad_ratio)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        left = max(0.0, min(width - side, cx - side / 2))
+        top = max(0.0, min(height - side, cy - side / 2))
+        side = min(side, width - left, height - top)
+        if side < 64:
+            continue
+        plan.append({
+            "box": (x0, y0, x1, y1),
+            "crop": (int(left), int(top), int(left + side), int(top + side)),
+            "upscale": round(768 / side, 3),
+        })
+    return plan
+
+
+def paste_face_detail(base, detail, crop):
+    """描き直した顔切り抜きを、縁をぼかして元画像へ戻す。"""
+    from PIL import Image, ImageFilter
+    left, top, right, bottom = crop
+    size = (right - left, bottom - top)
+    patch = detail.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    mask = Image.new("L", size, 0)
+    inset = max(4, int(min(size) * 0.08))
+    for yy in range(inset, size[1] - inset):
+        for xx in range(inset, size[0] - inset):
+            mask.putpixel((xx, yy), 255)
+    mask = mask.filter(ImageFilter.GaussianBlur(inset / 2))
+    result = base.convert("RGB").copy()
+    result.paste(patch, (left, top), mask)
+    return result
 
 
 def generate_images_cli():
@@ -1592,11 +1646,11 @@ def generate_panel_images(
             image_width, image_height = panel_image_size(frame_width, frame_height)
             scale = STAGE_CONFIG[stage]["size_scale"]
             # 解像度引き上げの検証用。SDXLのネイティブ（約1MP）を超えると
-            # 人物重複が出やすいため既定は1.0、上限1.5。
+            # 人物重複に注意。ユーザー了承で既定1.5倍（生成時間約2倍）、上限1.5。
             try:
-                size_scale = float(environ.get("MANGA_IMAGE_SIZE_SCALE", "1.0"))
+                size_scale = float(environ.get("MANGA_IMAGE_SIZE_SCALE", "1.5"))
             except (TypeError, ValueError):
-                size_scale = 1.0
+                size_scale = 1.5
             scale *= max(1.0, min(1.5, size_scale))
             if scale != 1.0:
                 image_width = max(64, int(image_width * scale) // 8 * 8)
@@ -1682,7 +1736,7 @@ def generate_panel_images(
                             image=base,
                             strength=STAGE_CONFIG[stage]["strength"],
                             num_inference_steps=min(60, int(STAGE_CONFIG[stage]["steps"] / STAGE_CONFIG[stage]["strength"])),
-                            guidance_scale=6.0,
+                            guidance_scale=guidance_scale(environ),
                             generator=generator,
                             **reference_kwargs,
                         )
@@ -1696,7 +1750,7 @@ def generate_panel_images(
                         height=image_height,
                         width=image_width,
                         num_inference_steps=STAGE_CONFIG[stage]["steps"],
-                        guidance_scale=6.0,
+                        guidance_scale=guidance_scale(environ),
                         generator=generator,
                         **reference_kwargs,
                     )
