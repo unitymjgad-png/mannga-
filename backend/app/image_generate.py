@@ -1880,7 +1880,8 @@ def generate_panel_images(
             # 1.5倍へ拡大し、顔切り抜きを768pxで描き直して戻す。
             # 採点が大きく下がったら差し戻す（構図崩れの保険）。
             refine_info = {"hires": False, "hires_scale": 1.0,
-                           "face_detail": 0, "refined_score": scored["score"]}
+                           "face_detail": 0, "refined_score": scored["score"],
+                           "hires_error": "", "face_detail_error": ""}
             if stage == "final":
                 from PIL import Image as PILImage
                 hires = hires_config(environ)
@@ -1936,8 +1937,9 @@ def generate_panel_images(
                             finished = finished.resize(
                                 target, PILImage.Resampling.LANCZOS)
                         refine_info["hires_scale"] = hires["scale"]
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        # 握り潰すと実機でhiresが効かない理由が追えない。
+                        refine_info["hires_error"] = str(error)[-500:]
                 if detail_cfg["enabled"] and expected_count > 0:
                     try:
                         lettering = _import_sibling("lettering")
@@ -1981,8 +1983,8 @@ def generate_panel_images(
                                 finished = detailed
                                 before = after
                                 refine_info["face_detail"] = done
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        refine_info["face_detail_error"] = str(error)[-500:]
                 refine_info["refined_score"] = before["score"]
                 try:
                     if device == "mps":
@@ -2005,6 +2007,8 @@ def generate_panel_images(
                 "hires": refine_info["hires"],
                 "hires_scale": refine_info["hires_scale"],
                 "face_detail": refine_info["face_detail"],
+                "hires_error": refine_info.get("hires_error", ""),
+                "face_detail_error": refine_info.get("face_detail_error", ""),
                 "refined_score": refine_info["refined_score"],
                 "reference_image": reference_path,
                 "candidates": candidate_records,
