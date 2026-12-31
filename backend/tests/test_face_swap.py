@@ -221,3 +221,25 @@ def test_dark_background_not_recolored_but_hair_is():
         px = out[y, x]
         assert abs(int(px[0]) - int(px[2])) <= 8, (y, x, px)
     assert result.metrics["outside_unchanged_ratio"] == 1.0
+
+
+def test_bottom_clothing_not_recolored_but_hair_is():
+    """頭矩形下部の暗い服・背景は誤変換せず、黒髪は染まる。"""
+    img = Image.new("RGB", (600, 500), (225, 225, 225))
+    d = ImageDraw.Draw(img)
+    d.rectangle([15, 15, 585, 485], outline=(0, 0, 0), width=4)
+    d.ellipse([190, 60, 410, 330], fill=(25, 25, 25),
+              outline=(0, 0, 0), width=3)  # black hair
+    d.ellipse([230, 150, 370, 320], fill=(245, 245, 245))  # face
+    d.ellipse([258, 210, 288, 242], fill=(20, 20, 20))
+    d.ellipse([315, 210, 345, 242], fill=(20, 20, 20))
+    # dark clothing block in the lower side strip of the head rect
+    d.rectangle([180, 330, 420, 470], fill=(45, 45, 48))
+    faces = [face_swap.Rect(180, 55, 420, 475)]
+    result = face_swap.apply_face_swap(img, faces, "#f2a7c3", "#1e9e6a")
+    out = np.asarray(result.image).astype(int)
+    assert out[85, 300][0] - out[85, 300][2] > 20, out[85, 300]
+    for y, x in ((400, 200), (400, 400), (450, 300)):
+        px = out[y, x]
+        assert abs(int(px[0]) - int(px[2])) <= 8, (y, x, px)
+    assert result.metrics["outside_unchanged_ratio"] == 1.0
