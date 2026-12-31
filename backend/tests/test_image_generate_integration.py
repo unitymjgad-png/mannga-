@@ -798,3 +798,29 @@ def test_pixel_face_boxes_converts_normalized():
     # ピクセル座標はそのまま
     assert image_generate.pixel_face_boxes(
         [(400, 80, 600, 320)], 1000, 800) == [(400.0, 80.0, 600.0, 320.0)]
+
+
+def test_lora_triggers_injected_into_panel_prompt(monkeypatch):
+    from backend.app.consistency import build_story_bible
+    scenario = {"character_designs": [
+        {"name": "春樹", "name_en": "Haruki",
+         "design": "adult man, dark brown medium hair, grey knit sweater",
+         "must_keep": "dark brown medium hair, grey knit sweater, khaki pants"},
+        {"name": "蒼音", "name_en": "Aoi",
+         "design": "adult woman, bright pink long hair, light blue sweater",
+         "must_keep": "bright pink long hair, light blue sweater, pointed-toe pumps"},
+    ], "pages": [{"panels": []}]}
+    bible = build_story_bible(scenario)
+    panel = {"composition": "medium_shot", "characters": ["春樹", "蒼音"],
+             "image_description_en": "the boy and the girl talking at a cafe"}
+    monkeypatch.setenv(
+        "MANGA_LORA_TRIGGERS", "春樹:chrharuki123,蒼音:chraoi456")
+    prompt = image_generate.build_panel_prompt(panel, "final", bible)
+    assert "chrharuki123" in prompt
+    assert "chraoi456" in prompt
+    # トリガーは各キャラの性別・髪タグの直前に置く（結び付けのため）
+    assert prompt.index("chrharuki123") < prompt.index("1boy")
+    assert prompt.index("chraoi456") < prompt.index("1girl")
+    monkeypatch.delenv("MANGA_LORA_TRIGGERS")
+    plain = image_generate.build_panel_prompt(panel, "final", bible)
+    assert "chrharuki123" not in plain
