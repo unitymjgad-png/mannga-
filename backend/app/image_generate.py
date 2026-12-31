@@ -1325,7 +1325,62 @@ def generate_images_cli():
     print(json.dumps(result, ensure_ascii=False))
 
 
-def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", lora_weight=0.0, image_encoder=None):
+def parse_lora_paths(environ) -> dict:
+    """キャラ別LoRA設定 MANGA_LORA_PATHS（名前:path,名前:path）を読む。
+
+    単一LoRAの MANGA_LORA_PATH は名前なし（""）として扱う。キャラ別が
+    指定された場合はそちらを優先する。単一LoRAに2キャラを入れると
+    トリガーの弁別が弱く特徴が混ざったため、キャラ別が本命。
+    """
+    raw = str(environ.get("MANGA_LORA_PATHS", "") or "").strip()
+    paths = {}
+    for part in raw.split(","):
+        part = part.strip()
+        if not part or ":" not in part:
+            continue
+        name, path = part.split(":", 1)
+        name, path = name.strip(), path.strip()
+        if name and path:
+            paths[name] = path
+    if paths:
+        return paths
+    single = str(environ.get("MANGA_LORA_PATH", "") or "").strip()
+    return {"": single} if single else {}
+
+
+def panel_adapter_weights(panel, adapters, base_weight):
+    """コマの登場キャラに応じてLoRAアダプタの重みを決める。
+
+    adapters: キャラ名 -> アダプタ名。単独コマはそのキャラだけ base、
+    複数コマは登場キャラ全員を base*0.7（混線を抑える）。登場しない
+    キャラと風景コマは0。名前なし（単一LoRA）は常時 base。
+    """
+    characters = [str(c).strip() for c in (panel.get("characters") or [])
+                  if str(c).strip()]
+    present = [name for name in adapters if name and name in characters]
+    weights = {}
+    for name, adapter in adapters.items():
+        if not name:
+            weights[adapter] = base_weight
+        elif name in present:
+            weights[adapter] = base_weight if len(present) <= 1 \
+                else round(base_weight * 0.7, 3)
+        else:
+            weights[adapter] = 0.0
+    return weights
+
+
+def apply_panel_lora(pipeline, panel, base_weight):
+    """パイプラインに読み込み済みのLoRAをコマ用に切り替える。"""
+    adapters = getattr(pipeline, "_manga_lora_adapters", None)
+    if not adapters or not hasattr(pipeline, "set_adapters"):
+        return {}
+    weights = panel_adapter_weights(panel, adapters, base_weight)
+    pipeline.set_adapters(list(weights), adapter_weights=list(weights.values()))
+    return weights
+
+
+def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", lora_weight=0.0, image_encoder=None, lora_paths=None):
     """Load a local SDXL checkpoint or Diffusers repository, then optional LoRA."""
     try:
         lora_weight = float(lora_weight)
@@ -1333,7 +1388,7 @@ def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", l
         raise ValueError("MANGA_LORA_WEIGHTは数値で指定してください") from error
     if not 0.0 <= lora_weight <= 1.0:
         raise ValueError("MANGA_LORA_WEIGHTは0から1の範囲で指定してください")
-    if lora_weight > 0 and not lora_path:
+    if lora_weight > 0 and not lora_path and not lora_paths:
         raise ValueError("LoRAを有効にする場合はMANGA_LORA_PATHを指定してください")
 
     model_path = str(model_path or "").strip()
@@ -1358,11 +1413,23 @@ def load_image_pipeline(model_path, torch_dtype, pipeline_class, lora_path="", l
     else:
         raise FileNotFoundError("画像モデルが見つかりません: {}".format(model_path))
 
-    if lora_weight > 0:
+    paths = dict(lora_paths) if lora_paths else (
+        {"": lora_path} if lora_path else {})
+    if paths and lora_weight <= 0:
+        # キャラ別LoRA指定時は重み未指定でも既定0.6で有効化する。
+        lora_weight = 0.6
+    adapters = {}
+    for index, (name, path) in enumerate(paths.items()):
+        adapter = "yumi" if not name else "lora_{}".format(index)
         pipeline.load_lora_weights(
-            lora_path, adapter_name="yumi", **lora_load_kwargs(lora_path)
-        )
-        pipeline.set_adapters(["yumi"], adapter_weights=[lora_weight])
+            path, adapter_name=adapter, **lora_load_kwargs(path))
+        adapters[name] = adapter
+    if adapters:
+        pipeline.set_adapters(
+            list(adapters.values()),
+            adapter_weights=[lora_weight] * len(adapters))
+    pipeline._manga_lora_adapters = adapters
+    pipeline._manga_lora_weight = lora_weight
     return pipeline
 
 
@@ -1780,6 +1847,7 @@ def generate_panel_images(
     )
     lora_path = environ.get("MANGA_LORA_PATH", "")
     lora_weight = environ.get("MANGA_LORA_WEIGHT", "0")
+    lora_paths = parse_lora_paths(environ)
     device, torch_dtype = _device_and_dtype(torch_module)
     ip_config = ip_adapter_config(environ)
     image_encoder = None
@@ -1792,7 +1860,7 @@ def generate_panel_images(
     try:
         pipeline = load_image_pipeline(
             model_path, torch_dtype, pipeline_class, lora_path, lora_weight,
-            image_encoder=image_encoder,
+            image_encoder=image_encoder, lora_paths=lora_paths,
         )
         pipeline.to(device)
         enable_vae_tiling(pipeline)
@@ -1808,6 +1876,11 @@ def generate_panel_images(
             bible = None
         aspects = frame_aspects_for_pages(scenario.get("pages", []))
         for panel_number, panel in panels:
+            # キャラ別LoRAはコマの登場キャラで切り替える（単独は強く、
+            # 複数は弱めて混線を抑える。風景コマは0）。
+            apply_panel_lora(
+                pipeline, panel,
+                getattr(pipeline, "_manga_lora_weight", 0.0))
             mode = color_mode(environ)
             prompt = build_panel_prompt(panel, stage, bible=bible, mode=mode)
             negative_extra = ""
