@@ -120,6 +120,11 @@ _OPPOSITE_HAIR_NEGATIVE = {
 }
 
 
+def opposite_hair_negative(tone):
+    """髪明度と反対側の髪タグ（ネガティブ用）。無ければ空文字。"""
+    return _OPPOSITE_HAIR_NEGATIVE.get(str(tone or ""), "")
+
+
 def _tokens(text):
     # 文区切りでも分ける。"leather shoes. Natural hair" のような
     # 文をまたいだタグが髪タグとして重み付けされる事故を防ぐ。
