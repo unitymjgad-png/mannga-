@@ -186,10 +186,12 @@ def protection_mask(image: Image.Image, panels: list[Rect]) -> np.ndarray:
 
 
 def head_mask(size, faces: list[Rect], protect: np.ndarray) -> np.ndarray:
-    m = np.zeros((size[1], size[0]), bool)
+    # 矩形ではなく楕円: 四隅の背景・服を編集範囲から外す
+    img = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(img)
     for f in faces:
-        m[f.y0:f.y1, f.x0:f.x1] = True
-    return m & ~protect
+        draw.ellipse([f.x0, f.y0, f.x1, f.y1], fill=255)
+    return (np.asarray(img) > 0) & ~protect
 
 
 # ------------------------------------------------------------ face detect
@@ -257,8 +259,14 @@ def detect_hair(a, editable, faces) -> np.ndarray:
     warm = (r >= g - 2) & (g >= b - 8) & (r - b > 16) & (_sat(a) > 0.17)
     # モノクロ生成ページの黒髪: 無彩色で暗いピクセルも髪として拾う
     neutral_dark = (_sat(a) <= 0.18) & (mx < 115) & (lum < 105)
-    return (editable & zone & (warm | neutral_dark)
-            & (mx >= 8) & (mx < 205) & (lum < 168))
+    # モノクロの明るい髪: 頭の上部だけ（額・肌と分けるため上40%限定）
+    top_zone = np.zeros(editable.shape, bool)
+    for f in faces:
+        top_zone[f.y0:f.y0 + int(f.height * 0.40), f.x0:f.x1] = True
+    neutral_light = (top_zone & (_sat(a) <= 0.15)
+                     & (lum >= 172) & (lum <= 246))
+    return (editable & zone & ((warm | neutral_dark)
+            & (mx >= 8) & (mx < 205) & (lum < 168) | neutral_light))
 
 
 def detect_eyes(a, editable, faces) -> np.ndarray:
