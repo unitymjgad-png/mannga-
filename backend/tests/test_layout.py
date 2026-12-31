@@ -28,6 +28,22 @@ def test_choose_template():
     assert choose_template(2, "story-vertical") == "story-vertical"
 
 
+def test_reference_pattern_templates_are_selectable():
+    # 参考PDFから抽出した型（全幅3段・下段大コマ）が選べる
+    assert choose_template(3, "3-row-large") == "3-row-large"
+    assert choose_template(4, "climax-bottom") == "climax-bottom"
+    rows = layout.TEMPLATES["3-row-large"]
+    assert len(rows) == 3
+    assert all(frame.width == 1120 for frame in rows)
+    assert rows[1].height > rows[0].height  # 中段がやや大きい
+    climax = layout.TEMPLATES["climax-bottom"]
+    assert climax[-1].height > climax[0].height * 1.5  # 下段が山場の大コマ
+    for frames in (rows, climax):
+        for frame in frames:
+            assert frame.x + frame.width <= 1200
+            assert frame.y + frame.height <= 1600
+
+
 def test_choose_template_rejects_more_than_seven_panels():
     with pytest.raises(ValueError, match="7コマまで"):
         choose_template(8, "")
