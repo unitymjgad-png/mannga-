@@ -155,8 +155,9 @@ def test_generate_selected_panel_uses_seed_prompt_and_writes_png(tmp_path):
     assert "rainy street, dramatic lighting" in pipeline.calls[0]["prompt"]
     assert pipeline.calls[0]["generator"].seed == 124
     # コマ枠の縦横比に合わせた解像度バケットで生成する（正方形固定ではない）
-    assert pipeline.calls[0]["width"] % 64 == 0
-    assert pipeline.calls[0]["height"] % 64 == 0
+    assert pipeline.calls[0]["width"] % 8 == 0  # 1.5倍解像度（既定）
+    assert pipeline.calls[0]["width"] >= 864
+    assert pipeline.calls[0]["height"] % 8 == 0
     assert pipeline.calls[0]["height"] > pipeline.calls[0]["width"]
     assert pipeline.to_device == "cpu"
     assert pipeline.attention_slicing is True
@@ -650,3 +651,26 @@ def test_no_screentone_positive_and_grid_negative():
     assert "smooth gray" in prompt
     assert "moire" in image_generate.NEGATIVE_PROMPT
     assert "grid pattern" in image_generate.NEGATIVE_PROMPT
+
+
+def test_guidance_scale_bounds():
+    assert image_generate.guidance_scale({}) == 6.0
+    assert image_generate.guidance_scale({"MANGA_GUIDANCE_SCALE": "7.5"}) == 7.5
+    assert image_generate.guidance_scale({"MANGA_GUIDANCE_SCALE": "99"}) == 12.0
+    assert image_generate.guidance_scale({"MANGA_GUIDANCE_SCALE": "x"}) == 6.0
+
+
+def test_face_detail_plan_and_paste():
+    from PIL import Image as PILImage
+    plan = image_generate.face_detail_plan(
+        [(400, 200, 520, 360), (10, 10, 30, 40), (0, 0, 900, 900)], 1024, 640)
+    assert len(plan) == 1
+    crop = plan[0]["crop"]
+    assert crop[2] - crop[0] == crop[3] - crop[1]
+    assert plan[0]["upscale"] > 1
+    base = PILImage.new("RGB", (1024, 640), (255, 255, 255))
+    detail = PILImage.new("RGB", (768, 768), (0, 0, 0))
+    pasted = image_generate.paste_face_detail(base, detail, crop)
+    cx, cy = (crop[0] + crop[2]) // 2, (crop[1] + crop[3]) // 2
+    assert pasted.getpixel((cx, cy))[0] < 30
+    assert pasted.getpixel((5, 5))[0] > 240
