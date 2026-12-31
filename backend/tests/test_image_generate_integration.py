@@ -427,3 +427,23 @@ def test_hair_tone_penalty_light_vs_dark():
         dark, [(60, 100, 160, 220), (240, 100, 340, 220)],
         "(light-toned long hair:1.25), (dark-toned medium hair:1.25)")[0]
     assert both_dark > 25
+
+
+def test_emphasize_reference_tone_gamma():
+    from PIL import Image
+    from backend.app.image_generate import emphasize_reference_tone
+    img = Image.new("RGB", (8, 8), (100, 100, 100))
+    assert emphasize_reference_tone(img, "light").getpixel((0, 0))[0] > 100
+    assert emphasize_reference_tone(img, "dark").getpixel((0, 0))[0] < 100
+    assert emphasize_reference_tone(img, "medium").getpixel((0, 0))[0] == 100
+    assert emphasize_reference_tone(img, "").getpixel((0, 0))[0] == 100
+
+
+def test_hair_tone_penalty_reads_strong_tags():
+    from PIL import Image
+    from backend.app.image_generate import hair_tone_penalty
+    dark_img = Image.new("RGB", (200, 200), (40, 40, 40))
+    penalty, _ = hair_tone_penalty(dark_img, [(60, 60, 140, 140)], "white long hair")
+    assert penalty > 20
+    penalty2, _ = hair_tone_penalty(dark_img, [(60, 60, 140, 140)], "black hair")
+    assert penalty2 < penalty
