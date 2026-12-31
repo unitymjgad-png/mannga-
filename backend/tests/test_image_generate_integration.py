@@ -483,7 +483,7 @@ def test_hair_swap_penalty_detects_swapped_tones():
     ok_img, boxes = _two_face_image(light_long=True)
     assert hair_swap_penalty(ok_img, boxes, prompt) == 0
     swapped_img, boxes = _two_face_image(light_long=False)
-    assert hair_swap_penalty(swapped_img, boxes, prompt) == 25.0
+    assert hair_swap_penalty(swapped_img, boxes, prompt) == 35.0
     # 長さ指定が同じなら同定できないので減点しない
     assert hair_swap_penalty(swapped_img, boxes,
                               "white hair, black hair") == 0
