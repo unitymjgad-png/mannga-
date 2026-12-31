@@ -747,13 +747,14 @@ _HAIR_TONE_NAME = {
 
 def hair_specs(prompt: str = "") -> list:
     """プロンプトから (明度, 長さランク) の組を重複なしで拾う。"""
-    specs = []
+    # 同じ明度で長さ指定あり・なしが混ざる（white long hair と
+    # white hair）。明度ごとに最も長い指定を採用して1組にまとめる。
+    by_tone = {}
     for tone_word, length in _HAIR_SPEC_RE.findall(prompt or ""):
-        spec = (_HAIR_TONE_NAME[tone_word.lower()],
-                _HAIR_LENGTH_RANK.get((length or "").lower(), 2))
-        if spec not in specs:
-            specs.append(spec)
-    return specs
+        tone = _HAIR_TONE_NAME[tone_word.lower()]
+        rank = _HAIR_LENGTH_RANK.get((length or "").lower(), 2)
+        by_tone[tone] = max(rank, by_tone.get(tone, 0))
+    return list(by_tone.items())
 
 
 def _hair_extent(gray, box) -> float:
