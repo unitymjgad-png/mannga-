@@ -1043,3 +1043,42 @@ def audit_split_screen(image) -> list:
                 "message": "コマが横の仕切り線で分割画面化している疑いがあります（再生成推奨）",
             }]
     return []
+
+
+def audit_wavy_collapse(image) -> list:
+    """波状崩壊（髪の塊が左右対称に波打って顔が消える）の幾何判定。
+
+    実機コマ2は顔検出1件・候補92点で採用されたが、目視では
+    左右対称の波状の髪の塊で顔がなかった。実候補35枚で校正:
+    波状崩壊は左右反転との平均差32以下かつ行平均輝度の
+    上下反転40回以上で、正常候補は反転差49以上か反転39回以下。
+    中央寄りの正常なバストアップを誤検出しないよう両条件を要求する。
+    """
+    try:
+        gray = image.convert("L").resize((256, 144))
+    except Exception:
+        return []
+    pixels = list(gray.getdata())
+    width, height = 256, 144
+    mirror_diff = sum(
+        abs(pixels[y * width + x] - pixels[y * width + (width - 1 - x)])
+        for y in range(height) for x in range(width // 2)
+    ) / (height * width // 2)
+    if mirror_diff >= 40:
+        return []
+    row_means = [
+        sum(pixels[y * width:(y + 1) * width]) / width
+        for y in range(height)
+    ]
+    signs = []
+    for prev, cur in zip(row_means, row_means[1:]):
+        delta = cur - prev
+        if abs(delta) > 1:
+            signs.append(1 if delta > 0 else -1)
+    sign_changes = sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+    if sign_changes < 40:
+        return []
+    return [{
+        "code": "wavy_collapse",
+        "message": "波状に崩壊して顔が描かれていない疑いがあります（再生成推奨）",
+    }]
