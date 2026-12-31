@@ -1184,6 +1184,21 @@ def score_candidate_image(image, expected_count: int = 0,
     }
 
 
+def pixel_face_boxes(boxes, width: int, height: int):
+    """顔ボックスをピクセル座標へ。lettering.detect_face_boxesは
+    正規化座標(0〜1)を返すが、face_detail_planはピクセル前提。
+    変換漏れでplanが常に空になっていた（実機face_detail_plan=0）。
+    """
+    result = []
+    for box in boxes or []:
+        x0, y0, x1, y1 = [float(v) for v in box]
+        if max(x0, y0, x1, y1) <= 1.5:
+            x0, x1 = x0 * width, x1 * width
+            y0, y1 = y0 * height, y1 * height
+        result.append((x0, y0, x1, y1))
+    return result
+
+
 def face_detail_plan(boxes, width: int, height: int, pad_ratio: float = 0.6):
     """ADetailer方式の土台: 顔ごとに切り抜き範囲と拡大率を決める。
 
@@ -1887,6 +1902,19 @@ def generate_panel_images(
                 hires = hires_config(environ)
                 detail_cfg = face_detail_config(environ)
                 img2img_pipeline = None
+                # MPSではIP-Adapter併用img2imgがview/reshapeエラーになる
+                # （実機、scale0でも再発）。refine段だけIPを外し、
+                # 次コマのtxt2img前に再attachする。構図は等倍で確定済み。
+                refine_reference_kwargs = reference_kwargs
+                ip_unloaded = False
+                if ip_config is not None and hasattr(
+                        pipeline, "unload_ip_adapter"):
+                    try:
+                        pipeline.unload_ip_adapter()
+                        refine_reference_kwargs = {}
+                        ip_unloaded = True
+                    except Exception:
+                        refine_reference_kwargs = reference_kwargs
 
                 def _img2img_pipeline():
                     nonlocal img2img_pipeline, img2img_class
@@ -1922,9 +1950,9 @@ def generate_panel_images(
                             image=image, strength=strength,
                             num_inference_steps=steps,
                             guidance_scale=guidance_scale(environ),
-                            generator=generator, **reference_kwargs)
+                            generator=generator, **refine_reference_kwargs)
                     except Exception:
-                        if not reference_kwargs:
+                        if not refine_reference_kwargs:
                             raise
                         try:
                             if device == "mps":
@@ -1975,7 +2003,9 @@ def generate_panel_images(
                         boxes = lettering.detect_face_boxes(
                             finished.convert("RGB"))
                         plan = face_detail_plan(
-                            boxes, finished.width, finished.height)
+                            pixel_face_boxes(
+                                boxes, finished.width, finished.height),
+                            finished.width, finished.height)
                         refine_info["face_detail_plan"] = len(plan)
                         detailed = finished
                         done = 0
@@ -2007,6 +2037,14 @@ def generate_panel_images(
                     except Exception as error:
                         refine_info["face_detail_error"] = str(error)[-500:]
                 refine_info["refined_score"] = before["score"]
+                if ip_unloaded:
+                    try:
+                        attach_ip_adapter(pipeline, ip_config, torch_dtype)
+                        pipeline.to(device)
+                    except Exception as error:
+                        refine_info["hires_error"] = (
+                            refine_info.get("hires_error", "")
+                            + " reattach: " + str(error)[-300:])
                 try:
                     if device == "mps":
                         torch_module.mps.empty_cache()
