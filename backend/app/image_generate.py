@@ -753,6 +753,18 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
     # 描写側の髪指定が固定ブロックと逆だと明暗が入れ替わる。
     # 髪は固定ブロックだけを正とし、名前は性別名詞へ寄せる。
     description = _sanitize_description(description, fixed_blocks)
+    # キャラLoRA学習済みならトリガーを固定ブロック先頭へ入れる。
+    # トリガーは不変要素（髪明度・性別）と結び付けて学習してあるため、
+    # 2人コマの明暗・性別入れ替わりを生成側で抑える狙い。
+    trigger_map_text = os.environ.get("MANGA_LORA_TRIGGERS", "")
+    if trigger_map_text and fixed_blocks:
+        try:
+            character_lora = _import_sibling("character_lora")
+            fixed_blocks = character_lora.inject_triggers(
+                fixed_blocks, panel.get("characters") or [],
+                character_lora.parse_trigger_map(trigger_map_text))
+        except Exception:
+            pass
     # SDXLのCLIPは約77トークンで切れるため、人数・キャラ固定・場面描写を先頭に置き、
     # 定型の品質指示は短く後段へ回す。
     try:
