@@ -120,3 +120,15 @@ def test_integrations_endpoint_combines_local_model_diagnostics(monkeypatch):
     assert result["ollama"]["status"] == "ready"
     assert result["configured_models"]["llm"] == main.RUNTIME_SETTINGS.llm_model
     assert result["image_generation"]["ready"] is True
+
+
+def test_check_ip_adapter_status(tmp_path):
+    adapter = tmp_path / "ip.safetensors"; adapter.write_bytes(b"x")
+    encoder = tmp_path / "enc"; encoder.mkdir()
+    ready = integrations.check_ip_adapter({
+        "MANGA_IP_ADAPTER_PATH": str(adapter),
+        "MANGA_IP_ADAPTER_ENCODER": str(encoder)})
+    assert ready["status"] == "ready" and ready["scale"] == 0.75
+    assert integrations.check_ip_adapter({})["status"] == "disabled"
+    assert integrations.check_ip_adapter(
+        {"MANGA_IP_ADAPTER_PATH": str(adapter)})["status"] == "not_ready"
