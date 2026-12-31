@@ -259,14 +259,10 @@ def detect_hair(a, editable, faces) -> np.ndarray:
     warm = (r >= g - 2) & (g >= b - 8) & (r - b > 16) & (_sat(a) > 0.17)
     # モノクロ生成ページの黒髪: 無彩色で暗いピクセルも髪として拾う
     neutral_dark = (_sat(a) <= 0.18) & (mx < 115) & (lum < 105)
-    # モノクロの明るい髪: 頭の上部だけ（額・肌と分けるため上40%限定）
-    top_zone = np.zeros(editable.shape, bool)
-    for f in faces:
-        top_zone[f.y0:f.y0 + int(f.height * 0.40), f.x0:f.x1] = True
-    neutral_light = (top_zone & (_sat(a) <= 0.15)
-                     & (lum >= 172) & (lum <= 246))
-    return (editable & zone & ((warm | neutral_dark)
-            & (mx >= 8) & (mx < 205) & (lum < 168) | neutral_light))
+    # 明るい髪（白髪等）は背景・肌と色だけでは分けられないため、
+    # 色変換では扱わない（inpainting接続後の課題）。暗い毛束だけ染まる。
+    return (editable & zone & (warm | neutral_dark)
+            & (mx >= 8) & (mx < 205) & (lum < 168))
 
 
 def detect_eyes(a, editable, faces) -> np.ndarray:
