@@ -842,3 +842,23 @@ def test_lora_triggers_injected_into_panel_prompt(monkeypatch):
     monkeypatch.delenv("MANGA_LORA_TRIGGERS")
     plain = image_generate.build_panel_prompt(panel, "final", bible)
     assert "chrharuki123" not in plain
+
+
+def test_parse_lora_paths_and_panel_weights():
+    paths = image_generate.parse_lora_paths({
+        "MANGA_LORA_PATHS": "春樹:/tmp/haruki, 蒼音:/tmp/aoi",
+        "MANGA_LORA_PATH": "/tmp/single",
+    })
+    assert paths == {"春樹": "/tmp/haruki", "蒼音": "/tmp/aoi"}
+    assert image_generate.parse_lora_paths(
+        {"MANGA_LORA_PATH": "/tmp/single"}) == {"": "/tmp/single"}
+    adapters = {"春樹": "lora_0", "蒼音": "lora_1"}
+    solo = image_generate.panel_adapter_weights(
+        {"characters": ["蒼音"]}, adapters, 0.6)
+    assert solo == {"lora_0": 0.0, "lora_1": 0.6}
+    duo = image_generate.panel_adapter_weights(
+        {"characters": ["春樹", "蒼音"]}, adapters, 0.6)
+    assert duo == {"lora_0": 0.42, "lora_1": 0.42}
+    scenery = image_generate.panel_adapter_weights(
+        {"characters": []}, adapters, 0.6)
+    assert scenery == {"lora_0": 0.0, "lora_1": 0.0}
