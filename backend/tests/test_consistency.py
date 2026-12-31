@@ -218,3 +218,18 @@ def test_strong_hair_tone_text_uses_known_tags():
     # 置換後も明度判定できる
     assert hair_tone_of(strong_hair_tone_text("light-toned long hair")) == "light"
     assert hair_tone_of(strong_hair_tone_text("dark-toned hair")) == "dark"
+
+
+def test_panel_cast_ascii_name_needs_word_boundary():
+    # 短い英名が composition の英単語に部分一致して、単独コマへ
+    # 別キャラの固定ブロックが混入しないこと。
+    bible = {"characters": [
+        {"name": "春樹", "name_en": "up", "prompt_block": "1boy",
+         "negative_block": "", "reference_image": "", "hair_tone": "dark"},
+        {"name": "蒼音", "name_en": "Aoi", "prompt_block": "1girl",
+         "negative_block": "", "reference_image": "", "hair_tone": "light"},
+    ], "style_profile": "", "locations": []}
+    panel = {"characters": ["蒼音"], "scene": "カフェ入り口",
+             "action": "駆け寄る", "expression": "明るい",
+             "composition": "close_up_eyes", "dialogue": []}
+    assert [b["name"] for b in panel_cast(panel, bible)] == ["蒼音"]
