@@ -714,8 +714,10 @@ def audit_face_cropped(face_boxes, frame_width: int = 0,
         return []
     for box in face_boxes or []:
         x0, y0, x1, _y1 = box
-        if y0 <= frame_height * 0.01 or x0 <= frame_width * 0.005 \
-                or x1 >= frame_width * 0.995:
+        # 顔ボックスが端から数%以内なら髪・額・頬が見切れている
+        # 可能性が高い（実機コマ3・4）。余白なしの寄りは崩れとして退ける。
+        if y0 <= frame_height * 0.03 or x0 <= frame_width * 0.015 \
+                or x1 >= frame_width * 0.985 or _y1 >= frame_height * 0.995:
             return [{
                 "code": "face_cropped",
                 "message": "顔が画面端で切れている疑いがあります（再生成推奨）",
