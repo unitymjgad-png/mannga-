@@ -582,6 +582,91 @@ def strip_design_parentheticals(description: str) -> str:
     return re.sub(r"\s*\([^()]{25,}\)", "", str(description or "")).strip()
 
 
+# CLIPの77トークンに収める語数上限。実機で85語=130トークンとなり
+# 後半（場面描写）が切れた。語数×約1.3トークンとして56語で約73。
+PROMPT_WORD_BUDGET = 56
+
+# 予算超過時に使う短い構図句。意味は CAMERA_COMPOSITIONS と同じで、
+# トークンを固定ブロックと描写へ回す。
+COMPACT_CAMERA_COMPOSITIONS = {
+    "wide_shot": "medium wide shot, upper bodies, heads in frame",
+    "medium_shot": "medium shot, upper body",
+    "close_up_eyes": "bust portrait, head and shoulders, full face",
+    "low_angle": "slight low angle, medium shot",
+    "high_angle": "slight high angle, medium shot",
+    "action_blur": "medium shot, gentle motion",
+    "over_shoulder": "medium shot, facing each other",
+    "dutch_angle": "medium shot, tilted angle",
+    "detail": "medium close-up, hands and faces",
+}
+
+_HAIR_PHRASE_RE = re.compile(
+    r"\b(?:with\s+|her\s+|his\s+)?"
+    r"(?:white|black|blonde|blond|silver|pink|brown|dark|light|"
+    r"light-toned|dark-toned|medium-toned|medium-dark-toned)\s+"
+    r"(?:long\s+|short\s+|medium\s+|straight\s+|wavy\s+|curly\s+)?hair\b",
+    re.I,
+)
+
+
+def _sanitize_description(description: str, fixed_blocks) -> str:
+    """描写側の髪指定と名前を固定ブロックへ寄せる。
+
+    英訳描写が「黒髪の女性」のように固定ブロックと逆の髪を書くと、
+    明暗入れ替わりの直接原因になる（実機コマ3）。髪は固定ブロック
+    だけを正とし、描写からは髪句を落とす。名前はモデルが知らない
+    語でトークンを浪費するため、性別名詞へ置き換えて動作と結び付ける。
+    """
+    result = str(description or "")
+    if not fixed_blocks:
+        return result
+    result = _HAIR_PHRASE_RE.sub("", result)
+    for block in fixed_blocks:
+        segments = [s.strip() for s in block.split(",") if s.strip()]
+        gender = next((s for s in segments if s in ("1boy", "1girl")), "")
+        # 名前は性別タグの次に置かれる（build_character_block の並び）。
+        name = ""
+        if gender and len(segments) > 1:
+            candidate = segments[segments.index(gender) + 1]
+            if "hair" not in candidate and "(" not in candidate:
+                name = candidate
+        if name and gender:
+            noun = "the boy" if gender == "1boy" else "the girl"
+            result = re.sub(r"\b{}\b".format(re.escape(name)), noun,
+                            result, flags=re.I)
+    result = re.sub(r"\s{2,}", " ", result)
+    result = re.sub(r"\s+([,.])", r"\1", result)
+    return result.strip(" ,")
+
+
+def _compact_block(block: str) -> str:
+    """固定ブロックを性別・髪・服装中心に詰める（名前と目タグを落とす）。"""
+    segments = [s.strip() for s in block.split(",") if s.strip()]
+    kept = []
+    for segment in segments:
+        lowered = segment.lower()
+        if "eyes" in lowered or "eye color" in lowered:
+            continue
+        # 名前（性別タグ直後の素の語）はモデルが知らないので落とす。
+        if kept and kept[-1] in ("1boy", "1girl") and "(" not in segment \
+                and "hair" not in lowered and len(segment.split()) <= 2:
+            continue
+        kept.append(segment)
+    return ", ".join(kept[:4])
+
+
+def _truncate_words(text: str, max_words: int) -> str:
+    words = str(text or "").split()
+    if len(words) <= max_words:
+        return str(text or "")
+    cut = words[:max(0, max_words)]
+    while cut and cut[-1].strip(",.").lower() in (
+            "and", "with", "the", "a", "an", "of", "to", "in", "at",
+            "her", "his", "their"):
+        cut.pop()
+    return " ".join(cut).rstrip(",.")
+
+
 def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mode: str = "monochrome") -> str:
     description = strip_design_parentheticals(panel.get("image_description_en"))
     if not description:
@@ -610,59 +695,69 @@ def build_panel_prompt(panel: dict, stage: str = "final", bible: dict = None, mo
             description = strong(tone(description))
         except Exception:
             pass
+    # 描写側の髪指定が固定ブロックと逆だと明暗が入れ替わる。
+    # 髪は固定ブロックだけを正とし、名前は性別名詞へ寄せる。
+    description = _sanitize_description(description, fixed_blocks)
     # SDXLのCLIPは約77トークンで切れるため、人数・キャラ固定・場面描写を先頭に置き、
     # 定型の品質指示は短く後段へ回す。
     try:
         expression = _import_sibling("scene_tags").expression_prompt(panel)
     except Exception:
         expression = ""
-    short_tail = (
-        "monochrome, Japanese manga ink style, screentone, one single scene, "
-        "five natural fingers, no text, no speech bubbles"
-        if mode == "monochrome" else
-        "full color anime, one single scene, five natural fingers, "
-        "no text, no speech bubbles"
-    )
     head_parts = [
         _character_count_phrase(panel, fixed_blocks),
         CAMERA_COMPOSITIONS.get(panel.get("composition", ""), ""),
         face_visible_phrase(panel),
         expression,
     ]
+    # 定型句は重複を落として短くする。品質タグとモノクロ指定は
+    # style 側と重なるため入れず、トークンを固定・描写へ回す。
+    if stage == "final" and mode == "monochrome":
+        style = "monochrome, grayscale, Japanese manga ink style, screentone, no color"
     parts = [
         *head_parts,
         *fixed_blocks,
         description,
-        "masterpiece, best quality, score_7, safe",
-        MONOCHROME_PROMPT if mode == "monochrome" else "full color anime illustration",
         style,
-        "one single scene, five natural fingers, symmetrical eyes, no text, no speech bubbles",
-        COMPOSITION_NEGATIVE_SPACE.get(
-            panel.get("composition"),
-            "leave clear uncluttered negative space and use a simple background",
-        ),
+        "one single scene, five natural fingers, no text, no speech bubbles",
+        "negative space in the upper corner",
     ]
     prompt = ", ".join(value for value in parts if value)
     # CLIPの77トークン制限を超えると後半が切れる（実機: 85語のプロンプトが
     # 130トークンになり場面描写が切れた）。語数×約1.3がトークン数の目安。
-    # 62語を超えたら定型句を落とし、人数・構図・顔向き・固定・描写を守る。
-    if len(prompt.split()) > 62:
-        prompt = ", ".join(value for value in [
-            *head_parts,
-            *fixed_blocks,
-            description,
-            short_tail,
-        ] if value)
-    if len(prompt.split()) <= 70 and "negative space" not in prompt:
-        prompt += ", negative space in the upper corner"
-    if len(prompt.split()) > 78:
-        # 描写の2文目以降を落とす（キャラ固定は先頭ブロックで担保）
+    # 予算（56語）を超えたら圧縮形へ切り替える: 短い構図句・名前と
+    # 目タグを落とした固定ブロック・短い定型句にし、描写は残り予算まで
+    # 詰める。2人コマでも人数・性別と髪の結び付き・描写を切らさない。
+    if len(prompt.split()) > PROMPT_WORD_BUDGET:
+        count_phrase = _character_count_phrase(panel, fixed_blocks)
+        if count_phrase.endswith(", two people only"):
+            count_phrase = count_phrase[: -len(", two people only")]
+        compact_head = [
+            count_phrase,
+            COMPACT_CAMERA_COMPOSITIONS.get(
+                panel.get("composition", ""),
+                CAMERA_COMPOSITIONS.get(panel.get("composition", ""), "")),
+            "faces visible" if face_visible_phrase(panel) else "",
+            expression.split(",")[0] if expression else "",
+        ]
+        compact_blocks = [_compact_block(block) for block in fixed_blocks]
+        compact_tail = (
+            "monochrome manga ink, screentone, no text"
+            if mode == "monochrome" else
+            "full color anime, no text"
+        )
+        fixed_words = len(", ".join(
+            value for value in [*compact_head, *compact_blocks, compact_tail]
+            if value).split())
+        # 描写は1文目を優先し、残り予算（最低10語）まで詰める。
         first_sentence = description.split(". ")[0]
+        desc_budget = max(10, PROMPT_WORD_BUDGET - fixed_words)
+        compact_description = _truncate_words(first_sentence, desc_budget)
         prompt = ", ".join(value for value in [
-            *head_parts,
-            *fixed_blocks,
-            first_sentence,
-            short_tail,
+            *compact_head,
+            *compact_blocks,
+            compact_description,
+            compact_tail,
         ] if value)
     return prompt
 
@@ -860,10 +955,12 @@ def hair_swap_penalty(image, boxes, prompt: str = "") -> float:
     light_idx = 0 if luminance[0] > luminance[1] else 1
     dark_idx = 1 - light_idx
     # 指定では明髪側が長いのに、実測では暗髪側の方が伸びている等。
-    if light_len > dark_len and extents[dark_idx] > extents[light_idx] + 0.08:
-        return 25.0
-    if light_len < dark_len and extents[light_idx] > extents[dark_idx] + 0.08:
-        return 25.0
+    # 実機では入れ替わり候補が選ばれてしまったため、閾値を下げて
+    # 減点を重くし、候補選択で確実に退ける。
+    if light_len > dark_len and extents[dark_idx] > extents[light_idx] + 0.04:
+        return 35.0
+    if light_len < dark_len and extents[light_idx] > extents[dark_idx] + 0.04:
+        return 35.0
     return 0.0
 
 
