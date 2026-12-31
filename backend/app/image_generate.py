@@ -696,12 +696,20 @@ def hair_tone_penalty(image, boxes, prompt: str = ""):
             continue
         crop = gray.crop((left, top, right, bottom))
         pixels = sorted(crop.getdata())
-        means.append(pixels[len(pixels) // 2])
+        # 髪帯には背景も入る。中央値だと明るい背景の暗髪コマが
+        # 全候補40点減点に張り付いた。明暗両方向の四分位も測り、
+        # 目標に近い側で照合する（背景汚染に強い）。
+        means.append((pixels[len(pixels) // 4],
+                      pixels[len(pixels) // 2],
+                      pixels[3 * len(pixels) // 4]))
     if not means:
         return 0.0, []
     targets = sorted(HAIR_TONE_TARGETS[t] for t in tones)
-    observed = sorted(means)
-    # 人数分に合わせて照合（余りは最も近い目標で見る）。
+    # 顔ごとに、目標明度に最も近い四分位で照合する。
+    observed = sorted(
+        min(band, key=lambda v: abs(v - (targets[0] if len(targets) == 1 else 130)))
+        if len(targets) == 1 else band[1]
+        for band in means)
     pairs = []
     for i, value in enumerate(observed):
         target = targets[min(i, len(targets) - 1)] if len(targets) > 1 else targets[0]
@@ -710,7 +718,7 @@ def hair_tone_penalty(image, boxes, prompt: str = ""):
     # コマで両者とも暗髪だと平均では薄まり、候補間の差が出なかった）。
     average = sum(pairs) / len(pairs)
     penalty = min(40.0, (average + max(pairs)) / 2.0 / 2.5)
-    return penalty, means
+    return penalty, [band[1] for band in means]
 
 
 def score_candidate_image(image, expected_count: int = 0,
