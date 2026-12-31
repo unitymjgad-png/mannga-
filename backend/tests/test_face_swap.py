@@ -171,3 +171,30 @@ def test_apply_face_swap_on_monochrome_page():
     assert result.metrics["eye_px"] > 100
     assert result.metrics["protected_changed_px"] == 0
     assert result.metrics["outside_unchanged_ratio"] == 1.0
+
+
+def test_bright_hair_recolored_and_skin_kept():
+    """白髪（明るい無彩色）も染まり、顔中央の肌は変わらない。"""
+    img = Image.new("RGB", (600, 500), (235, 235, 235))
+    d = ImageDraw.Draw(img)
+    d.rectangle([20, 20, 580, 480], outline=(0, 0, 0), width=4)
+    # bright (silver) hair with darker strands, enclosed by lineart
+    d.rectangle([170, 80, 430, 380], fill=(205, 205, 210),
+                outline=(30, 30, 30), width=3)
+    for x in range(190, 430, 36):
+        d.line([x, 85, x - 18, 375], fill=(120, 120, 128), width=5)
+    # skin face in the centre
+    d.ellipse([225, 170, 375, 380], fill=(250, 220, 195),
+              outline=(30, 30, 30), width=2)
+    d.ellipse([255, 245, 285, 272], fill=(40, 40, 46))
+    d.ellipse([318, 245, 348, 272], fill=(40, 40, 46))
+    faces = [face_swap.Rect(165, 75, 435, 385)]
+    result = face_swap.apply_face_swap(img, faces, "#f2a7c3", "#1e9e6a")
+    out = np.asarray(result.image).astype(int)
+    # hair top became pinkish (red channel clearly above blue)
+    hair_px = out[100, 300]
+    assert hair_px[0] - hair_px[2] > 25, hair_px
+    # cheek skin unchanged
+    assert tuple(out[330, 300]) == (250, 220, 195)
+    assert result.metrics["protected_changed_px"] == 0
+    assert result.metrics["outside_unchanged_ratio"] == 1.0
