@@ -741,11 +741,38 @@ def audit_extreme_closeup(face_boxes, frame_width: int = 0,
         h = box[3] - box[1]
         if w <= 0 or h <= 0:
             continue
-        if (w * h) / (frame_width * frame_height) > 0.40 or w / frame_width > 0.75:
+        if (w * h) / (frame_width * frame_height) > 0.40 \
+                or w / frame_width > 0.75 or h / frame_height > 0.65:
             return [{
                 "code": "extreme_closeup",
                 "message": "顔が画面の大半を占める巨大クローズアップ（再生成推奨）",
             }]
+    return []
+
+
+def audit_tiny_face(face_boxes, expected_count: int = 0,
+                    frame_width: int = 0, frame_height: int = 0,
+                    composition: str = "") -> list:
+    """人物が極小で誰か分からないコマの検出。
+
+    medium wide shot指定でも人物が画面中央に小さく立つだけの候補が
+    候補採点91点で採用された（実機コマ1、顔高さ約6%）。
+    人物コマで最大の顔の高さが枠の9%未満なら、キャラ一貫性を
+    読み取れない崩れとして再生成振り分けの対象にする。
+    風景・後ろ姿・小物寄りは対象外。
+    """
+    if expected_count <= 0 or not face_boxes:
+        return []
+    if (composition or "") in NO_FACE_OK_COMPOSITIONS | {"detail"}:
+        return []
+    if not frame_width or not frame_height:
+        return []
+    max_height = max(box[3] - box[1] for box in face_boxes)
+    if max_height < frame_height * 0.09:
+        return [{
+            "code": "tiny_face",
+            "message": "人物が小さすぎて顔が読み取れない（再生成推奨）",
+        }]
     return []
 
 
