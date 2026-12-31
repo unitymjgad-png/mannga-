@@ -254,10 +254,25 @@ def panel_cast(panel, bible):
         for d in (panel.get("dialogue") or panel.get("draft_dialogue") or [])
         if isinstance(d, dict)
     ]
+    def mentioned(name):
+        # 英字名は単語境界で照合する。部分文字列だと短い英名が
+        # composition 等の英単語に誤爆し、単独コマに別キャラの
+        # 固定ブロックが混入して髪明度が入れ替わる（実機コマ2）。
+        if re.fullmatch(r"[A-Za-z][A-Za-z' -]*", name):
+            return len(name) >= 3 and bool(
+                re.search(r"\b{}\b".format(re.escape(name)), text, re.I))
+        return name in text
+
     cast = []
+    seen_names = set()
     for block in bible.get("characters", []):
+        # 英訳が同じ名前の設計を重複返した場合に二重注入しない。
+        if block["name"] in seen_names:
+            continue
         names = {block["name"], block["name_en"]} - {""}
-        if names & set(listed) or names & set(speakers) or any(n in text for n in names):
+        if names & set(listed) or names & set(speakers) or any(
+                mentioned(n) for n in names):
+            seen_names.add(block["name"])
             cast.append(block)
     return cast
 
