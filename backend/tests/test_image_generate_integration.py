@@ -155,10 +155,12 @@ def test_generate_selected_panel_uses_seed_prompt_and_writes_png(tmp_path):
     assert "rainy street, dramatic lighting" in pipeline.calls[0]["prompt"]
     assert pipeline.calls[0]["generator"].seed == 124
     # コマ枠の縦横比に合わせた解像度バケットで生成する（正方形固定ではない）
-    assert pipeline.calls[0]["width"] % 8 == 0  # 1.5倍解像度（既定）
-    assert pipeline.calls[0]["width"] >= 864
+    # 候補生成は等倍（SDXLネイティブ）。拡大は採用候補へのhiresで行う。
+    assert pipeline.calls[0]["width"] % 8 == 0
+    assert pipeline.calls[0]["width"] <= 1024
     assert pipeline.calls[0]["height"] % 8 == 0
     assert pipeline.calls[0]["height"] > pipeline.calls[0]["width"]
+    assert output["panels"][0]["base_width"] == pipeline.calls[0]["width"]
     assert pipeline.to_device == "cpu"
     assert pipeline.attention_slicing is True
 
@@ -684,3 +686,76 @@ def test_enable_vae_tiling_calls_methods():
     image_generate.enable_vae_tiling(FakePipeline())
     assert calls == ["tiling", "slicing"]
     image_generate.enable_vae_tiling(object())  # 無くても落ちない
+
+
+def test_hires_config_defaults_and_bounds():
+    config = image_generate.hires_config({})
+    assert config["enabled"] is True
+    assert config["scale"] == 1.5
+    assert config["denoise"] == 0.35
+    assert image_generate.hires_config({"MANGA_HIRES": "0"})["enabled"] is False
+    assert image_generate.hires_config(
+        {"MANGA_IMAGE_SIZE_SCALE": "1.25"})["scale"] == 1.25
+    assert image_generate.hires_config(
+        {"MANGA_HIRES_SCALE": "3"})["scale"] == 1.5
+    assert image_generate.hires_config(
+        {"MANGA_HIRES_DENOISE": "0.01"})["denoise"] == 0.1
+    assert image_generate.hires_target_size(1024, 576, 1.5) == (1536, 864)
+
+
+def test_face_detail_config_and_refined_acceptance():
+    config = image_generate.face_detail_config({})
+    assert config["enabled"] is True
+    assert config["denoise"] == 0.35
+    assert config["size"] == 768
+    assert image_generate.face_detail_config(
+        {"MANGA_FACE_DETAIL": "off"})["enabled"] is False
+    assert image_generate.should_accept_refined(90, 86) is True
+    assert image_generate.should_accept_refined(90, 80) is False
+    assert image_generate.should_accept_refined(None, 10) is True
+
+
+def test_hires_and_face_detail_connect_to_generation(tmp_path):
+    work = {"scenario_json": {"pages": [{"panels": [
+        {"image_description_en": "adult woman at a cafe",
+         "characters": ["美咲"], "composition": "medium_shot"},
+    ]}]}}
+    img2img_calls = []
+
+    class RecordingPipeline(FakePipeline):
+        components = {"fake": True}
+
+        @classmethod
+        def from_pretrained(cls, path, **kwargs):
+            return cls()
+
+        def __call__(self, **kwargs):
+            self.calls.append(kwargs)
+            return SimpleNamespace(images=[Image.new(
+                "RGB", (kwargs["width"], kwargs["height"]), (200, 200, 200))])
+
+    class FakeImg2Img:
+        def __init__(self, **components):
+            assert components == {"fake": True}
+
+        def __call__(self, **kwargs):
+            img2img_calls.append(kwargs)
+            return SimpleNamespace(images=[kwargs["image"]])
+
+    result = image_generate.generate_panel_images(
+        work,
+        output_dir=tmp_path,
+        seed=42,
+        torch_module=FakeTorch,
+        pipeline_class=RecordingPipeline,
+        img2img_class=FakeImg2Img,
+        translator=lambda value: value,
+        environ={"MANGA_IMAGE_MODEL": "repo/model"},
+    )
+    panel = result["panels"][0]
+    # 等倍生成→hires img2imgで1.5倍。顔検出が無い環境では顔描き直し0件。
+    assert panel["hires"] is True
+    assert panel["width"] == image_generate.hires_target_size(
+        panel["base_width"], panel["base_height"], 1.5)[0]
+    assert img2img_calls[0]["strength"] == 0.35
+    assert img2img_calls[0]["image"].width == panel["width"]
