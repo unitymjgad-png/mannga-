@@ -457,3 +457,49 @@ def test_hair_tone_penalty_ignores_bright_background():
     draw.rectangle([70, 30, 130, 90], fill=(30, 30, 30))  # 暗髪の帯
     penalty, _ = hair_tone_penalty(img, [(60, 60, 140, 140)], "black hair")
     assert penalty < 20  # 背景汚染で上限40に張り付かない
+
+
+def _two_face_image(light_long=True):
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (400, 400), (200, 200, 200))
+    draw = ImageDraw.Draw(img)
+    boxes = [(60, 60, 140, 140), (260, 60, 340, 140)]
+    # 左=明髪、右=暗髪（髪帯）
+    draw.rectangle([48, 24, 152, 80], fill=(240, 240, 240))
+    draw.rectangle([248, 24, 352, 80], fill=(20, 20, 20))
+    # ロング側の顔脇に毛束の縦縞を描く
+    long_box = boxes[0] if light_long else boxes[1]
+    x0, _y0, x1, _y1 = long_box
+    for side in (range(int(x0 - 36), int(x0 - 4), 4),
+                 range(int(x1 + 4), int(x1 + 36), 4)):
+        for x in side:
+            draw.line([(x, 84), (x, 228)], fill=(0, 0, 0), width=2)
+    return img, boxes
+
+
+def test_hair_swap_penalty_detects_swapped_tones():
+    from backend.app.image_generate import hair_swap_penalty
+    prompt = "(white long hair:1.25), (black medium hair:1.25)"
+    ok_img, boxes = _two_face_image(light_long=True)
+    assert hair_swap_penalty(ok_img, boxes, prompt) == 0
+    swapped_img, boxes = _two_face_image(light_long=False)
+    assert hair_swap_penalty(swapped_img, boxes, prompt) == 25.0
+    # 長さ指定が同じなら同定できないので減点しない
+    assert hair_swap_penalty(swapped_img, boxes,
+                              "white hair, black hair") == 0
+
+
+def test_audit_face_cropped_edges():
+    from backend.app.lettering import audit_face_cropped
+    assert audit_face_cropped([(60, 0, 140, 80)], 400, 400, "wide_shot")[0]["code"] == "face_cropped"
+    assert audit_face_cropped([(0, 60, 80, 140)], 400, 400, "wide_shot")
+    assert audit_face_cropped([(60, 60, 140, 140)], 400, 400, "wide_shot") == []
+    assert audit_face_cropped([(60, 0, 140, 80)], 400, 400, "detail") == []
+
+
+def test_head_crop_negative_only_for_people_panels():
+    from backend.app.image_generate import composition_negative
+    people = composition_negative({"composition": "wide_shot", "characters": ["a"]})
+    assert "headless torso" in people
+    scenery = composition_negative({"composition": "wide_shot", "characters": []})
+    assert "headless torso" not in scenery
