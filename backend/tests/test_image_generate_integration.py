@@ -503,3 +503,10 @@ def test_head_crop_negative_only_for_people_panels():
     assert "headless torso" in people
     scenery = composition_negative({"composition": "wide_shot", "characters": []})
     assert "headless torso" not in scenery
+
+
+def test_repair_timeout_scales_with_panels():
+    from backend.app.main import repair_timeout_seconds
+    assert repair_timeout_seconds(1) == 1200
+    assert repair_timeout_seconds(5) == 6000
+    assert repair_timeout_seconds(100) == 21600
