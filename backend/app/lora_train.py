@@ -177,7 +177,7 @@ def _encode_captions(pipeline, captions, device, torch):
     return embeds_list, pooled_list
 
 
-def save_lora(unet, out_dir):
+def save_lora(unet, out_dir, text_encoder=None, text_encoder_2=None):
     """diffusers形式で保存（生成側 load_lora_weights で読める）。"""
     from diffusers import StableDiffusionXLPipeline
     from diffusers.utils import convert_state_dict_to_diffusers
@@ -186,8 +186,31 @@ def save_lora(unet, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     state = convert_state_dict_to_diffusers(
         get_peft_model_state_dict(unet))
-    StableDiffusionXLPipeline.save_lora_weights(
-        str(out_dir), unet_lora_layers=state, safe_serialization=True)
+    kwargs = {"unet_lora_layers": state, "safe_serialization": True}
+    if text_encoder is not None:
+        kwargs["text_encoder_lora_layers"] = convert_state_dict_to_diffusers(
+            get_peft_model_state_dict(text_encoder))
+    if text_encoder_2 is not None:
+        kwargs["text_encoder_2_lora_layers"] = \
+            convert_state_dict_to_diffusers(
+                get_peft_model_state_dict(text_encoder_2))
+    StableDiffusionXLPipeline.save_lora_weights(str(out_dir), **kwargs)
+
+
+def _encode_caption_live(pipeline_parts, caption, device, torch):
+    """学習中のテキストエンコーダで1件分を埋め込む（勾配あり）。"""
+    tokenizers, encoders = pipeline_parts
+    embeds_parts = []
+    pooled = None
+    for tokenizer, encoder in zip(tokenizers, encoders):
+        tokens = tokenizer(
+            caption, padding="max_length",
+            max_length=tokenizer.model_max_length,
+            truncation=True, return_tensors="pt").input_ids.to(device)
+        output = encoder(tokens, output_hidden_states=True)
+        embeds_parts.append(output.hidden_states[-2])
+        pooled = output[0]
+    return torch.cat(embeds_parts, dim=-1), pooled
 
 
 def select_items(items, character=""):
@@ -253,12 +276,22 @@ def train_lora(args):
             latents.append((latent * pipeline.vae.config.scaling_factor)
                            .detach().cpu())
     captions = [item["caption"] for item in items]
-    embeds, pooled = _encode_captions(pipeline, captions, device, torch)
-    embeds = [e.detach().cpu() for e in embeds]
-    pooled = [p.detach().cpu() for p in pooled]
-    # UNet以外は解放してメモリを空ける。
+    train_te = bool(getattr(args, "train_text_encoder", False))
+    if train_te:
+        # トリガー弁別強化のためテキストエンコーダにもLoRAを入れる。
+        # 埋め込みは事前計算できず毎ステップ符号化する（遅くなる）。
+        embeds = pooled = None
+    else:
+        embeds, pooled = _encode_captions(pipeline, captions, device, torch)
+        embeds = [e.detach().cpu() for e in embeds]
+        pooled = [p.detach().cpu() for p in pooled]
     unet = pipeline.unet
     scheduler = DDPMScheduler.from_config(pipeline.scheduler.config)
+    tokenizers = encoders = None
+    if train_te:
+        tokenizers = (pipeline.tokenizer, pipeline.tokenizer_2)
+        encoders = (pipeline.text_encoder, pipeline.text_encoder_2)
+    # UNet（と学習時はテキストエンコーダ）以外は解放する。
     del pipeline
     if device == "mps":
         torch.mps.empty_cache()
@@ -270,7 +303,23 @@ def train_lora(args):
     unet.enable_gradient_checkpointing()
     unet.train()
     trainable = [p for p in unet.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(trainable, lr=args.lr)
+    param_groups = [{"params": trainable, "lr": args.lr}]
+    if train_te:
+        te_trainable = []
+        for encoder in encoders:
+            encoder.requires_grad_(False)
+            encoder.add_adapter(LoraConfig(
+                r=args.rank, lora_alpha=args.rank,
+                init_lora_weights="gaussian",
+                target_modules=["q_proj", "k_proj", "v_proj", "out_proj"]))
+            encoder.train()
+            te_trainable += [p for p in encoder.parameters()
+                             if p.requires_grad]
+        trainable = trainable + te_trainable
+        # テキストエンコーダは学習率を下げないと崩れる。
+        param_groups.append(
+            {"params": te_trainable, "lr": getattr(args, "te_lr", 5e-5)})
+    optimizer = torch.optim.AdamW(param_groups)
     total_steps = args.max_steps or len(items) * args.epochs
     rng = random.Random(2026)
     order = list(range(len(items)))
@@ -291,11 +340,17 @@ def train_lora(args):
         add_time_ids = torch.tensor(
             [[resolution, resolution, 0, 0, resolution, resolution]],
             device=device, dtype=dtype)
+        if train_te:
+            embed, pool = _encode_caption_live(
+                (tokenizers, encoders), captions[index], device, torch)
+        else:
+            embed = embeds[index].to(device, dtype)
+            pool = pooled[index].to(device, dtype)
         prediction = unet(
             noisy, timesteps,
-            encoder_hidden_states=embeds[index].to(device, dtype),
+            encoder_hidden_states=embed,
             added_cond_kwargs={
-                "text_embeds": pooled[index].to(device, dtype),
+                "text_embeds": pool,
                 "time_ids": add_time_ids,
             }).sample
         loss = F.mse_loss(prediction.float(), noise.float())
@@ -308,7 +363,8 @@ def train_lora(args):
         # 発熱・停止で途中結果を失わないよう中間チェックポイントを残す。
         if args.save_every and (step + 1) % args.save_every == 0 \
                 and step + 1 < total_steps:
-            save_lora(unet, Path(args.out) / "checkpoint-{}".format(step + 1))
+            save_lora(unet, Path(args.out) / "checkpoint-{}".format(step + 1),
+                      *(encoders if train_te else (None, None)))
         if step % 10 == 0 or step == total_steps - 1:
             print(json.dumps({
                 "step": step + 1, "total_steps": total_steps,
@@ -323,7 +379,7 @@ def train_lora(args):
             }), flush=True)
 
     out_dir = Path(args.out)
-    save_lora(unet, out_dir)
+    save_lora(unet, out_dir, *(encoders if train_te else (None, None)))
     result = {
         "steps": total_steps, "rank": args.rank, "lr": args.lr,
         "resolution": resolution, "image_count": len(items),
@@ -334,9 +390,11 @@ def train_lora(args):
         "max_rss_gb": round(
             resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9, 2),
         "character": getattr(args, "character", "") or "all",
+        "train_text_encoder": train_te,
         "triggers": {item["character"]: item["trigger"] for item in items},
-        "note": "UNetのみLoRA（テキストエンコーダは凍結）。"
-                "既存作品は学習していない。商用化・配布・公開前提なし。",
+        "note": ("UNet＋テキストエンコーダLoRA。" if train_te
+                 else "UNetのみLoRA（テキストエンコーダは凍結）。")
+                + "既存作品は学習していない。商用化・配布・公開前提なし。",
     }
     (out_dir / "training.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=1))
@@ -366,6 +424,11 @@ def main():
     train.add_argument("--save-every", type=int, default=100)
     train.add_argument("--character", default="",
                        help="このキャラだけのLoRAを学習する（名前かname_en）")
+    train.add_argument("--train-text-encoder", action="store_true",
+                       help="テキストエンコーダにもLoRAを学習する"
+                            "（トリガー弁別強化、メモリ・時間増）")
+    train.add_argument("--te-lr", type=float, default=5e-5,
+                       help="テキストエンコーダ側の学習率")
     args = parser.parse_args()
     if args.command == "dataset":
         generate_dataset(args)
