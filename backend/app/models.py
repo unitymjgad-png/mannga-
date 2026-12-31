@@ -193,3 +193,36 @@ class LetteringUpdate(BaseModel):
     page_no: int = Field(default=1, ge=1, le=24)
     template_id: str = ""
     panels: List[LetteringPanelUpdate] = Field(default_factory=list)
+
+
+class FaceRectInput(BaseModel):
+    x0: int = Field(ge=0)
+    y0: int = Field(ge=0)
+    x1: int = Field(ge=0)
+    y1: int = Field(ge=0)
+    source: str = "manual"
+
+
+class FaceSwapDetectRequest(BaseModel):
+    """顔変更（追加機能）の顔検出。土台ページかアップロード画像。"""
+    page_no: int = Field(default=1, ge=1, le=24)
+    source_image_base64: str = ""
+
+
+class FaceSwapFacesUpdate(BaseModel):
+    """顔矩形の手動修正の保存。"""
+    page_no: int = Field(default=1, ge=1, le=24)
+    faces: List[FaceRectInput] = Field(default_factory=list)
+
+
+class FaceSwapRequest(BaseModel):
+    """顔変更（追加機能）: 髪色・目の色の指定、または参照イラスト抽出。"""
+    page_no: int = Field(default=1, ge=1, le=24)
+    preset: str = ""
+    hair_color: str = ""
+    eye_color: str = ""
+    hair_strength: float = Field(default=1.0, ge=0.0, le=1.0)
+    eye_strength: float = Field(default=1.0, ge=0.0, le=1.0)
+    faces: List[FaceRectInput] = Field(default_factory=list)
+    source_image_base64: str = ""
+    reference_image_base64: str = ""
