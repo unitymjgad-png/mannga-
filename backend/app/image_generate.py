@@ -1881,7 +1881,7 @@ def generate_panel_images(
             # 採点が大きく下がったら差し戻す（構図崩れの保険）。
             refine_info = {"hires": False, "hires_scale": 1.0,
                            "face_detail": 0, "refined_score": scored["score"],
-                           "hires_error": "", "face_detail_error": ""}
+                           "hires_error": "", "face_detail_error": "", "face_detail_plan": 0}
             if stage == "final":
                 from PIL import Image as PILImage
                 hires = hires_config(environ)
@@ -1907,6 +1907,44 @@ def generate_panel_images(
                     return score_candidate_image(
                         image, expected_count, composition, prompt=prompt)
 
+
+                def _run_refine_img2img(prompt_text, image, strength, steps, seed):
+                    """hires/顔描き直しのimg2img。MPSでIP-Adapter併用時に
+                    view/reshapeエラーが出た（実機）ため、失敗したら
+                    IP scale0＋白画像で1回だけ再試行する。構図は等倍
+                    生成で確定済みなので、拡大段で参照は必須ではない。
+                    """
+                    generator = torch_module.Generator(
+                        device=device).manual_seed(seed)
+                    try:
+                        return _img2img_pipeline()(
+                            prompt=prompt_text, negative_prompt=negative,
+                            image=image, strength=strength,
+                            num_inference_steps=steps,
+                            guidance_scale=guidance_scale(environ),
+                            generator=generator, **reference_kwargs)
+                    except Exception:
+                        if not reference_kwargs:
+                            raise
+                        try:
+                            if device == "mps":
+                                torch_module.mps.empty_cache()
+                        except Exception:
+                            pass
+                        pipe = _img2img_pipeline()
+                        if hasattr(pipe, "set_ip_adapter_scale"):
+                            pipe.set_ip_adapter_scale(0.0)
+                        generator = torch_module.Generator(
+                            device=device).manual_seed(seed)
+                        return pipe(
+                            prompt=prompt_text, negative_prompt=negative,
+                            image=image, strength=strength,
+                            num_inference_steps=steps,
+                            guidance_scale=guidance_scale(environ),
+                            generator=generator,
+                            ip_adapter_image=PILImage.new(
+                                "RGB", (512, 512), "white"))
+
                 before = scored if scored["score"] is not None else _rescore(finished)
                 if hires["enabled"] and hires["scale"] > 1.0:
                     target = hires_target_size(
@@ -1914,18 +1952,9 @@ def generate_panel_images(
                     try:
                         base = raw_image.convert("RGB").resize(
                             target, PILImage.Resampling.LANCZOS)
-                        generator = torch_module.Generator(
-                            device=device).manual_seed(chosen_seed + 777)
-                        output = _img2img_pipeline()(
-                            prompt=prompt,
-                            negative_prompt=negative,
-                            image=base,
-                            strength=hires["denoise"],
-                            num_inference_steps=hires["steps"],
-                            guidance_scale=guidance_scale(environ),
-                            generator=generator,
-                            **reference_kwargs,
-                        )
+                        output = _run_refine_img2img(
+                            prompt, base, hires["denoise"], hires["steps"],
+                            chosen_seed + 777)
                         refined = _finish(output.images[0])
                         after = _rescore(refined)
                         if should_accept_refined(before["score"], after["score"]):
@@ -1947,6 +1976,7 @@ def generate_panel_images(
                             finished.convert("RGB"))
                         plan = face_detail_plan(
                             boxes, finished.width, finished.height)
+                        refine_info["face_detail_plan"] = len(plan)
                         detailed = finished
                         done = 0
                         for index, item in enumerate(plan[:expected_count]):
@@ -1954,24 +1984,15 @@ def generate_panel_images(
                             crop = detailed.convert("RGB").crop(crop_box).resize(
                                 (detail_cfg["size"], detail_cfg["size"]),
                                 PILImage.Resampling.LANCZOS)
-                            generator = torch_module.Generator(
-                                device=device).manual_seed(
-                                    chosen_seed + 888 + index)
-                            output = _img2img_pipeline()(
-                                prompt=(
-                                    "monochrome manga, detailed face, "
-                                    "sharp eyes, clean ink line art, "
-                                    "smooth gray tones"
-                                    if mode == "monochrome" else
-                                    "detailed face, sharp eyes, clean line art"),
-                                negative_prompt=negative,
-                                image=crop,
-                                strength=detail_cfg["denoise"],
-                                num_inference_steps=detail_cfg["steps"],
-                                guidance_scale=guidance_scale(environ),
-                                generator=generator,
-                                **reference_kwargs,
-                            )
+                            output = _run_refine_img2img(
+                                ("monochrome manga, detailed face, "
+                                 "sharp eyes, clean ink line art, "
+                                 "smooth gray tones"
+                                 if mode == "monochrome" else
+                                 "detailed face, sharp eyes, clean line art"),
+                                crop, detail_cfg["denoise"],
+                                detail_cfg["steps"],
+                                chosen_seed + 888 + index)
                             patch = _finish(output.images[0])
                             detailed = paste_face_detail(
                                 detailed, patch, crop_box)
@@ -2009,6 +2030,7 @@ def generate_panel_images(
                 "face_detail": refine_info["face_detail"],
                 "hires_error": refine_info.get("hires_error", ""),
                 "face_detail_error": refine_info.get("face_detail_error", ""),
+                "face_detail_plan": refine_info.get("face_detail_plan", 0),
                 "refined_score": refine_info["refined_score"],
                 "reference_image": reference_path,
                 "candidates": candidate_records,
