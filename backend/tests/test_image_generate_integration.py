@@ -524,3 +524,26 @@ def test_hair_extent_face_at_edge_does_not_crash():
     gray = Image.new("L", (200, 200), 128)
     assert _hair_extent(gray, (170, 20, 200, 80)) >= 0
     assert _hair_extent(gray, (0, 170, 40, 200)) >= 0
+
+
+def test_cli_direct_load_resolves_frame_aspects():
+    # image_generate.py はCLIサブプロセスとして直接実行される。
+    # layout の相対importが失敗すると枠比が空になり全コマ正方形生成
+    # →配置切り抜きで人物が切れる（実機コマ1）。直接読み込みで検証する。
+    import subprocess
+    import sys
+    code = (
+        "import importlib.util;"
+        "spec=importlib.util.spec_from_file_location("
+        "'image_generate','backend/app/image_generate.py');"
+        "m=importlib.util.module_from_spec(spec);"
+        "spec.loader.exec_module(m);"
+        "a=m.frame_aspects_for_pages([{'panels':[{}]*5}]);"
+        "assert len(a)==5, a;"
+        "sizes={m.panel_image_size(*v) for v in a.values()};"
+        "assert sizes != {(832,832)}, sizes;"
+        "print('ok')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
