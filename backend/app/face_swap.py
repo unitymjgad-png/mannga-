@@ -292,24 +292,41 @@ def _bright_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
     if panel_mask is not None:
         # ページ余白やコマ外の背景を明るい髪と誤認しない。
         bright &= panel_mask
-    keep = np.zeros_like(bright)
-    for x0, y0, x1, y1, area in _white_components(bright, min_area=40):
+    return _drop_background_components(bright, faces)
+
+
+def _drop_background_components(mask, faces, area_ratio=0.18):
+    """頭矩形の外縁に広く接する塊（背景）を落とす。
+
+    背景は頭矩形の上端と左右端の両方に広く接する。髪の塊は
+    頭の輪郭に沿うため、矩形の3辺に接することは少ない。
+    頭矩形の上端に幅広く接する塊は背景帯。髪の塊は輪郭が
+    丸く、上端いっぱいまで広がらない。
+    """
+    keep = np.zeros_like(mask)
+    for x0, y0, x1, y1, area in _white_components(mask, min_area=40):
         owner = next((f for f in faces
                       if x0 < f.x1 and x1 > f.x0 and y0 < f.y1
                       and y1 > f.y0), None)
         if owner is None:
             continue
-        # 背景は頭矩形の上端と左右端の両方に広く接する。髪の塊は
-        # 頭の輪郭に沿うため、矩形の3辺に接することは少ない。
         touches = sum((y0 <= owner.y0 + 2, x0 <= owner.x0 + 2,
                        x1 >= owner.x1 - 2))
-        if touches >= 3 and area > owner.width * owner.height * 0.18:
+        # 背景は頭矩形の上両角まで埋める。髪は頭の丸みに沿い、
+        # 上両角は空く。黒髪の大きな塊を落とさないための判定。
+        cw = max(4, int(owner.width * 0.12))
+        ch = max(4, int(owner.height * 0.12))
+        corner_l = mask[owner.y0:owner.y0 + ch,
+                        owner.x0:owner.x0 + cw].mean()
+        corner_r = mask[owner.y0:owner.y0 + ch,
+                        owner.x1 - cw:owner.x1].mean()
+        if (touches >= 3 and corner_l > 0.6 and corner_r > 0.6
+                and area > owner.width * owner.height * area_ratio):
             continue
-        # 頭矩形の上端に幅広く接する塊は背景帯。髪の塊は輪郭が
-        # 丸く、上端いっぱいまで広がらない。
-        if y0 <= owner.y0 + 2 and (x1 - x0) > owner.width * 0.72:
+        if (y0 <= owner.y0 + 2 and (x1 - x0) > owner.width * 0.72
+                and corner_l > 0.6 and corner_r > 0.6):
             continue
-        keep[y0:y1, x0:x1] |= bright[y0:y1, x0:x1]
+        keep[y0:y1, x0:x1] |= mask[y0:y1, x0:x1]
     return keep
 
 
@@ -324,6 +341,12 @@ def detect_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
     neutral_dark = (_sat(a) <= 0.18) & (mx < 115) & (lum < 105)
     dark = (editable & zone & (warm | neutral_dark)
             & (mx >= 8) & (mx < 205) & (lum < 168))
+    if panel_mask is not None:
+        dark &= panel_mask
+    # 暗い背景（夜・影の壁）が頭矩形の帯に入ると髪色に誤変換
+    # されていた。明るい髪と同じ塊判定で背景を落とす。黒髪の
+    # 塊は大きいため面積閾値は明髪より緩める。
+    dark = _drop_background_components(dark, faces, area_ratio=0.30)
     return (dark | _bright_hair(a, editable, faces, panel_mask)) & ~_skin_mask(a, faces)
 
 
