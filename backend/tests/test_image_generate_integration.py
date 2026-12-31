@@ -547,3 +547,18 @@ def test_cli_direct_load_resolves_frame_aspects():
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_audit_tiny_face_detects_miniature_person():
+    from backend.app.lettering import audit_tiny_face
+    # 実機コマ1: 832px枠で顔高さ約50px（6%）の極小人物
+    assert audit_tiny_face([(390, 260, 440, 310)], 1, 832, 832,
+                           "wide_shot")[0]["code"] == "tiny_face"
+    # 通常の中景（顔高さ20%）は通す
+    assert audit_tiny_face([(300, 100, 500, 266)], 1, 832, 832,
+                           "wide_shot") == []
+    # 風景・人物なしコマは対象外
+    assert audit_tiny_face([(390, 260, 440, 310)], 1, 832, 832,
+                           "establishing") == []
+    assert audit_tiny_face([(390, 260, 440, 310)], 0, 832, 832,
+                           "wide_shot") == []
