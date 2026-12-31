@@ -53,6 +53,21 @@ TEMPLATES: Dict[str, List[PanelFrame]] = {
         PanelFrame(430, 930, 350, 630),
         PanelFrame(40, 930, 350, 630),
     ],
+    # 参考作品の型だけを抽出: 全幅3段・低密度で中段をやや大きくする。
+    # 構図・セリフ・キャラは使わない（数値的な密度・段構成のみ）。
+    "3-row-large": [
+        PanelFrame(40, 40, 1120, 480),
+        PanelFrame(40, 560, 1120, 520),
+        PanelFrame(40, 1120, 1120, 440),
+    ],
+    # 参考作品の型だけを抽出: 上段は小さく密度を上げ、下段の大コマで
+    # 山場を受ける緩急（密度の落差）を作る。
+    "climax-bottom": [
+        PanelFrame(620, 40, 540, 360),
+        PanelFrame(40, 40, 540, 360),
+        PanelFrame(40, 440, 1120, 360),
+        PanelFrame(40, 840, 1120, 720),
+    ],
     **_read_dynamic_templates(),
 }
 
