@@ -759,3 +759,27 @@ def test_hires_and_face_detail_connect_to_generation(tmp_path):
         panel["base_width"], panel["base_height"], 1.5)[0]
     assert img2img_calls[0]["strength"] == 0.35
     assert img2img_calls[0]["image"].width == panel["width"]
+
+
+def test_single_panel_positive_and_multipanel_negatives():
+    prompt = image_generate.build_panel_prompt(
+        {"composition": "medium_shot", "characters": ["主人公"],
+         "image_description_en": "an adult standing at a station"}, "final")
+    assert "single panel" in prompt
+    for word in ("multiple panels", "4koma", "comic strip", "speech bubble",
+                 "split screen", "frame border"):
+        assert word in image_generate.NEGATIVE_PROMPT
+
+
+def test_final_stage_does_not_chain_stale_line_by_default(tmp_path):
+    (tmp_path / "panel-1-line.png").write_bytes(b"x")
+    (tmp_path / "panel-1-rough.png").write_bytes(b"x")
+    # 既定finalは古いlineを下敷きにしない（二重写し防止）
+    assert image_generate.previous_stage_image(tmp_path, 1, "final", {}) is None
+    assert image_generate.previous_stage_image(
+        tmp_path, 1, "final", {"MANGA_STAGE_CHAIN": "1"}) is not None
+    # draftは多段階の明示指定なので連鎖する
+    assert image_generate.previous_stage_image(tmp_path, 1, "draft", {}) is not None
+    # 連鎖時strengthは0.75〜0.85
+    for stage in ("draft", "line", "final"):
+        assert 0.75 <= image_generate.STAGE_CONFIG[stage]["strength"] <= 0.85
