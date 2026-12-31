@@ -80,7 +80,9 @@ ROUGH_NEGATIVE_PROMPT = (
 CAMERA_COMPOSITIONS = {
     # 極端な構図指定は人物不在・巨大な目・群衆化を招くため、
     # 人物がはっきり写る中景寄りに弱める（実機目視で確認）。
-    "wide_shot": "medium wide shot, characters clearly visible large in the foreground, upper bodies and faces visible",
+    "wide_shot": "medium wide shot, characters clearly visible large in the foreground, "
+        "upper bodies and faces visible, heads fully inside the frame with clear margin "
+        "above the heads, faces in the upper third of the frame",
     "medium_shot": "medium shot, upper body",
     # 顔だけに寄ると目の巨大クローズアップになる（実機目視）。
     # 頭と肩まで入るバストアップに固定し、顔の占有率を抑える。
@@ -129,6 +131,13 @@ NO_PEOPLE_NEGATIVE = (
     "empty room, no people, scenery only, interior only, tiny distant figure"
 )
 
+# 頭が画面外に出て胴体だけになる崩れ（実機: wide_shotのコマ1）。
+# 人物コマのみ。顔検出を部分的にすり抜けるため生成側でも止める。
+HEAD_CROP_NEGATIVE = (
+    "head cut off, cropped head, head out of frame, headless torso, "
+    "faceless body, forehead cut off, chin cut off"
+)
+
 
 def composition_negative(panel: dict) -> str:
     composition = str(panel.get("composition", ""))
@@ -138,6 +147,7 @@ def composition_negative(panel: dict) -> str:
     parts = [GLOBAL_COMPOSITION_NEGATIVE, specific]
     if panel.get("characters"):
         parts.append(NO_PEOPLE_NEGATIVE)
+        parts.append(HEAD_CROP_NEGATIVE)
     return ", ".join(v for v in parts if v)
 
 def _import_sibling(name):
@@ -658,7 +668,8 @@ def candidate_count(environ=None) -> int:
 CANDIDATE_AUDIT_PENALTIES = {
     "split_face": 45,
     "split_screen": 45,
-    "no_face": 40,
+    "no_face": 50,
+    "face_cropped": 35,
     "extreme_closeup": 45,
     "too_many_faces": 30,
     "ghost_double": 35,
@@ -721,6 +732,92 @@ def hair_tone_penalty(image, boxes, prompt: str = ""):
     return penalty, [band[1] for band in means]
 
 
+_HAIR_SPEC_RE = re.compile(
+    r"\b(white|black|light-toned|dark-toned|medium-dark-toned|medium-toned)"
+    r"\s+(long|short|medium)?\s*(?:straight\s+|wavy\s+|curly\s+)?hair\b",
+    re.I,
+)
+_HAIR_LENGTH_RANK = {"long": 3, "medium": 2, "short": 1}
+_HAIR_TONE_NAME = {
+    "white": "light", "light-toned": "light",
+    "black": "dark", "dark-toned": "dark", "medium-dark-toned": "dark",
+    "medium-toned": "medium",
+}
+
+
+def hair_specs(prompt: str = "") -> list:
+    """プロンプトから (明度, 長さランク) の組を重複なしで拾う。"""
+    specs = []
+    for tone_word, length in _HAIR_SPEC_RE.findall(prompt or ""):
+        spec = (_HAIR_TONE_NAME[tone_word.lower()],
+                _HAIR_LENGTH_RANK.get((length or "").lower(), 2))
+        if spec not in specs:
+            specs.append(spec)
+    return specs
+
+
+def _hair_extent(gray, box) -> float:
+    """顔の両脇・顎下の描き込み密度。ロングヘアほど高くなる手がかり。
+
+    髪の毛束は輪郭線を作るため、顔の横から顎下へ伸びる帯の
+    輝度勾配密度で髪の長さを近似する。明暗どちらでも効く。
+    """
+    width, height = gray.size
+    x0, y0, x1, y1 = box
+    w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    densities = []
+    for left, right in ((x0 - 0.45 * w, x0 - 0.05 * w),
+                        (x1 + 0.05 * w, x1 + 0.45 * w)):
+        crop = gray.crop((max(0, int(left)), max(0, int(y0 + 0.3 * h)),
+                          min(width, int(right)), min(height, int(y1 + 1.1 * h))))
+        if crop.size[0] < 4 or crop.size[1] < 4:
+            continue
+        if crop.size[0] > 80:
+            crop = crop.resize((80, max(4, crop.size[1] * 80 // crop.size[0])))
+        pixels = list(crop.getdata())
+        cw = crop.size[0]
+        edges = sum(
+            1 for i, v in enumerate(pixels)
+            if i % cw and abs(v - pixels[i - 1]) > 30
+        )
+        densities.append(edges / max(1, len(pixels)))
+    return sum(densities) / len(densities) if densities else 0.0
+
+
+def hair_swap_penalty(image, boxes, prompt: str = "") -> float:
+    """明暗が男女で入れ替わったコマを検出する。
+
+    髪明度採点は明暗の組で照合するため、明髪ロングの女性と
+    暗髪ミディアムの男性が入れ替わっても拾えなかった（実機）。
+    明度と長さの組がキャラごとに違う場合だけ、顔ごとの髪輝度と
+    髪の伸び（描き込み密度）の順序が指定と逆なら減点する。
+    """
+    specs = hair_specs(prompt)
+    if len(specs) != 2 or len(boxes or []) != 2:
+        return 0.0
+    (tone_a, len_a), (tone_b, len_b) = specs
+    if tone_a == tone_b or len_a == len_b:
+        return 0.0
+    # 明るい側のキャラの長さランクが、暗い側より大きいか。
+    light_len = len_a if tone_a == "light" else len_b
+    dark_len = len_b if tone_a == "light" else len_a
+    if "light" not in (tone_a, tone_b) or "dark" not in (tone_a, tone_b):
+        return 0.0
+    _penalty, luminance = hair_tone_penalty(image, boxes, prompt)
+    if len(luminance) != 2 or abs(luminance[0] - luminance[1]) < 30:
+        return 0.0
+    gray = image.convert("L")
+    extents = [_hair_extent(gray, box) for box in boxes]
+    light_idx = 0 if luminance[0] > luminance[1] else 1
+    dark_idx = 1 - light_idx
+    # 指定では明髪側が長いのに、実測では暗髪側の方が伸びている等。
+    if light_len > dark_len and extents[dark_idx] > extents[light_idx] + 0.08:
+        return 25.0
+    if light_len < dark_len and extents[light_idx] > extents[dark_idx] + 0.08:
+        return 25.0
+    return 0.0
+
+
 def score_candidate_image(image, expected_count: int = 0,
                           composition: str = "", prompt: str = "") -> dict:
     """候補画像を幾何監査と顔数一致で採点する（100点満点）。
@@ -757,6 +854,7 @@ def score_candidate_image(image, expected_count: int = 0,
                 lettering.audit_no_face(boxes, expected_count, composition),
                 lettering.audit_extreme_closeup(boxes, width, height, composition),
                 lettering.audit_ghost_double(boxes, expected_count, width),
+                lettering.audit_face_cropped(boxes, width, height, composition),
             ):
                 warnings.extend(audit)
             if expected_count > 0:
@@ -764,6 +862,11 @@ def score_candidate_image(image, expected_count: int = 0,
                 score -= 25 * abs(face_count - expected_count)
             tone_penalty, hair_means = hair_tone_penalty(image, boxes, prompt)
             score -= tone_penalty
+            swap_penalty = hair_swap_penalty(image, boxes, prompt)
+            if swap_penalty:
+                score -= swap_penalty
+                warnings.append({"code": "hair_swap",
+                                 "message": "髪の明暗がキャラ間で入れ替わっている疑い"})
     for warning in warnings:
         score -= CANDIDATE_AUDIT_PENALTIES.get(warning.get("code"), 15)
     # 階調が潰れた候補（真っ白・真っ黒寄り）を避ける。
