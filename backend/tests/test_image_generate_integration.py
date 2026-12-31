@@ -264,7 +264,7 @@ def test_build_reference_prompt_includes_fixed_design():
     prompt = image_generate.build_reference_prompt(
         {"design": "bob hair, beige knit", "must_keep": "bob hair"})
     assert "solo" in prompt
-    assert "bob hair, beige knit" in prompt
+    assert "(bob hair:1.25)" in prompt and "beige knit" in prompt
     assert "plain white background" in prompt
 
 
@@ -562,3 +562,50 @@ def test_audit_tiny_face_detects_miniature_person():
                            "establishing") == []
     assert audit_tiny_face([(390, 260, 440, 310)], 0, 832, 832,
                            "wide_shot") == []
+
+
+def test_reference_prompt_gender_and_strong_hair_first():
+    # 実機で設定画が男女逆転した対策: 性別タグと強い髪タグを先頭側に置く
+    prompt = image_generate.build_reference_prompt({
+        "name": "蒼音", "name_en": "Aone",
+        "design": "bright pink long hair, light sweater, pointed-toe pumps, "
+                  "gentle smile, slim build, long eyelashes, soft voice",
+        "must_keep": "bright pink long hair, light sweater"})
+    assert "1girl" in prompt
+    assert "(white long hair:1.25)" in prompt
+    assert len(prompt.split()) <= 52
+    male = image_generate.build_reference_prompt({
+        "name": "春樹", "name_en": "Haruki",
+        "design": "dark brown medium hair, knit sweater, pants",
+        "must_keep": "dark brown medium hair, knit sweater"})
+    assert "1boy" in male
+    assert "black" in male and "hair" in male
+
+
+def test_reference_negative_opposite_hair_and_gender():
+    female = image_generate.reference_negative({
+        "design": "bright pink long hair, skirt", "must_keep": "bright pink long hair"})
+    assert "black hair" in female
+    assert "1boy" in female
+    male = image_generate.reference_negative({
+        "design": "black medium hair, pants", "must_keep": "black medium hair"})
+    assert "white hair" in male
+    assert "1girl" in male
+
+
+def test_reference_candidate_count_bounds():
+    assert image_generate.reference_candidate_count({}) == 3
+    assert image_generate.reference_candidate_count(
+        {"MANGA_REFERENCE_CANDIDATES": "1"}) == 1
+    assert image_generate.reference_candidate_count(
+        {"MANGA_REFERENCE_CANDIDATES": "99"}) == 6
+    assert image_generate.reference_candidate_count(
+        {"MANGA_REFERENCE_CANDIDATES": "x"}) == 3
+
+
+def test_sanitize_strips_shot_phrase():
+    panel = {"image_description_en": "Medium wide shot of the boy in a cafe, reading",
+             "characters": ["春樹"], "composition": "wide_shot"}
+    prompt = image_generate.build_panel_prompt(panel)
+    assert "wide shot" not in prompt.lower()
+    assert "large in foreground" in prompt
