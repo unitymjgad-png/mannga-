@@ -101,3 +101,13 @@ def test_select_items_for_character_lora():
         raise AssertionError("should raise")
     except ValueError:
         pass
+
+
+def test_variations_composition_dispersed():
+    from backend.app.character_lora import composition_counts
+    counts = composition_counts()
+    # 寄り偏重を避け、引き・横顔・後ろ姿を混ぜる
+    assert counts["close"] <= 8
+    assert counts["wide"] >= 5
+    assert counts["profile"] >= 2
+    assert counts["back"] >= 2
