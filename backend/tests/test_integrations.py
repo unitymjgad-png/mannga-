@@ -109,7 +109,7 @@ def test_integrations_endpoint_combines_local_model_diagnostics(monkeypatch):
     monkeypatch.setattr(main, "check_ollama", lambda url, models: {
         "status": "ready", "required_models": {model: True for model in models}
     })
-    monkeypatch.setattr(main, "check_image_backend", lambda path, lora, weight: {
+    monkeypatch.setattr(main, "check_image_backend", lambda path, lora, weight, environ=None: {
         "status": "ready", "ready": True, "model_path": path, "lora_weight": float(weight)
     })
 
@@ -132,3 +132,18 @@ def test_check_ip_adapter_status(tmp_path):
     assert integrations.check_ip_adapter({})["status"] == "disabled"
     assert integrations.check_ip_adapter(
         {"MANGA_IP_ADAPTER_PATH": str(adapter)})["status"] == "not_ready"
+
+
+def test_check_image_backend_character_loras(tmp_path, monkeypatch):
+    checkpoint = tmp_path / "model.safetensors"; checkpoint.touch()
+    haruki = tmp_path / "lora-haruki"; haruki.mkdir()
+    aoi = tmp_path / "lora-aoi"; aoi.mkdir()
+    result = integrations.check_image_backend(
+        str(checkpoint), "", 0.6,
+        environ={"MANGA_LORA_PATHS": "春樹:{},蒼音:{}".format(haruki, aoi)})
+    assert result["lora_status"] == "ready"
+    assert set(result["character_loras"]) == {"春樹", "蒼音"}
+    missing = integrations.check_image_backend(
+        str(checkpoint), "", 0.6,
+        environ={"MANGA_LORA_PATHS": "春樹:/no/such/path"})
+    assert missing["lora_status"] == "missing_file"
