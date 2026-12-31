@@ -243,3 +243,20 @@ def test_bottom_clothing_not_recolored_but_hair_is():
         px = out[y, x]
         assert abs(int(px[0]) - int(px[2])) <= 8, (y, x, px)
     assert result.metrics["outside_unchanged_ratio"] == 1.0
+
+
+def test_overlapping_giant_rect_no_double_conversion():
+    """巨大顔と通常顔の矩形が重なっても二重変換の矩形境目が出ない。"""
+    mask = np.zeros((400, 600), bool)
+    mask[50:350, 50:550] = True
+    giant = face_swap.Rect(50, 50, 550, 350)
+    normal = face_swap.Rect(350, 100, 550, 300)
+    groups = face_swap._face_masks(mask, [giant, normal])
+    # 全ピクセルがちょうど1つの顔に割り当てられる（重複・欠落なし）
+    total = sum(int(g.sum()) for g in groups)
+    assert total == int(mask.sum())
+    overlap = int((groups[0] & groups[1]).sum())
+    assert overlap == 0
+    # 通常顔の中心付近は通常顔側、巨大顔の中心付近は巨大顔側
+    assert groups[1][200, 450]
+    assert groups[0][200, 300]
