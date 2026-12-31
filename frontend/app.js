@@ -179,7 +179,7 @@ document.querySelector("#add-flow-node")?.addEventListener("click", () => {
 renderTemplateFlow();
 
 
-const STEP_ORDER = ["scenario", "characters", "storyboard", "generate", "accuracy", "confirm", "edit"];
+const STEP_ORDER = ["entry", "scenario", "characters", "storyboard", "generate", "accuracy", "confirm", "edit", "faceswap"];
 let currentStep = "scenario";
 let currentTemplateId = "";
 let templateFrames = {};
@@ -1911,5 +1911,178 @@ document.querySelector("#lettering-save").addEventListener("click", async () => 
 });
 
 
+
+// ---- 入口と顔変更（追加機能） ----
+let faceswapBaseB64 = "";
+let faceswapReferenceB64 = "";
+let faceswapFaces = [];
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1] || "");
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function ensureFaceswapWork() {
+  if (currentWorkId) return currentWorkId;
+  const response = await fetch(`${API}/api/face-swap/start`, {method: "POST"});
+  if (!response.ok) throw new Error(await response.text());
+  const result = await response.json();
+  currentWorkId = result.work.id;
+  return currentWorkId;
+}
+
+document.querySelector("#entry-manga").addEventListener("click", () => {
+  setStep("scenario");
+  status.textContent = "シナリオを入力してください";
+});
+document.querySelector("#entry-faceswap").addEventListener("click", async () => {
+  try {
+    await ensureFaceswapWork();
+    setStep("faceswap");
+    status.textContent = "土台の漫画ページを選んで、顔を検出してください";
+    const before = document.querySelector("#faceswap-before");
+    before.src = `${API}/api/works/${currentWorkId}/pages/${currentPageNo}/image?t=${Date.now()}`;
+  } catch (error) {
+    status.textContent = `開始できませんでした: ${error.message}`;
+  }
+});
+
+function renderFaceswapFaces() {
+  const box = document.querySelector("#faceswap-faces");
+  box.innerHTML = "";
+  faceswapFaces.forEach((face, index) => {
+    const row = document.createElement("div");
+    row.className = "faceswap-face-row";
+    row.innerHTML = `<span>顔${index + 1}（${face.source || "manual"}）</span>` +
+      ["x0", "y0", "x1", "y1"].map(key =>
+        `<label>${key} <input type="number" min="0" value="${face[key]}" data-face="${index}" data-key="${key}"></label>`
+      ).join("");
+    box.appendChild(row);
+  });
+  box.querySelectorAll("input").forEach(input => {
+    input.addEventListener("change", () => {
+      faceswapFaces[Number(input.dataset.face)][input.dataset.key] =
+        Number(input.value) || 0;
+      faceswapFaces[Number(input.dataset.face)].source = "manual";
+    });
+  });
+}
+
+document.querySelector("#faceswap-base-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  faceswapBaseB64 = await fileToBase64(file);
+  document.querySelector("#faceswap-before").src = URL.createObjectURL(file);
+});
+document.querySelector("#faceswap-reference-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  faceswapReferenceB64 = await fileToBase64(file);
+  try {
+    await ensureFaceswapWork();
+    const response = await fetch(`${API}/api/works/${currentWorkId}/face-swap/reference`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({reference_image_base64: faceswapReferenceB64}),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const attrs = await response.json();
+    if (attrs.hair_color) document.querySelector("#faceswap-hair-color").value = attrs.hair_color;
+    if (attrs.eye_color) document.querySelector("#faceswap-eye-color").value = attrs.eye_color;
+    document.querySelector("#faceswap-note").textContent =
+      `参照イラストから抽出: 髪 ${attrs.hair_color || "不明"} / 目 ${attrs.eye_color || "不明"}`;
+  } catch (error) {
+    document.querySelector("#faceswap-note").textContent =
+      `参照の抽出に失敗しました: ${error.message}`;
+  }
+});
+
+document.querySelector("#faceswap-detect").addEventListener("click", async () => {
+  const note = document.querySelector("#faceswap-note");
+  try {
+    await ensureFaceswapWork();
+    note.textContent = "顔を検出しています";
+    const response = await fetch(`${API}/api/works/${currentWorkId}/face-swap/detect`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({page_no: currentPageNo,
+                            source_image_base64: faceswapBaseB64}),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    faceswapFaces = result.faces;
+    renderFaceswapFaces();
+    note.textContent = `${result.note}（顔${result.faces.length}件、コマ${result.panels.length}件）`;
+  } catch (error) {
+    note.textContent = `検出できませんでした: ${error.message}`;
+  }
+});
+
+document.querySelector("#faceswap-run").addEventListener("click", async () => {
+  const note = document.querySelector("#faceswap-note");
+  const runButton = document.querySelector("#faceswap-run");
+  try {
+    await ensureFaceswapWork();
+    runButton.disabled = true;
+    note.textContent = "顔を変更しています";
+    const preset = document.querySelector("#faceswap-preset").value;
+    const response = await fetch(`${API}/api/works/${currentWorkId}/face-swap`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        page_no: currentPageNo,
+        preset,
+        hair_color: preset ? "" : document.querySelector("#faceswap-hair-color").value,
+        eye_color: preset ? "" : document.querySelector("#faceswap-eye-color").value,
+        faces: faceswapFaces,
+        source_image_base64: faceswapBaseB64,
+        reference_image_base64: faceswapReferenceB64,
+      }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const {job} = await response.json();
+    for (let i = 0; i < 120; i += 1) {
+      const jobResponse = await fetch(`${API}/api/jobs/${job.id}`);
+      const current = await jobResponse.json();
+      if (current.status === "done") break;
+      if (current.status === "failed") throw new Error(current.error || "失敗しました");
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    const resultResponse = await fetch(
+      `${API}/api/works/${currentWorkId}/face-swap/result?page_no=${currentPageNo}`);
+    if (!resultResponse.ok) throw new Error(await resultResponse.text());
+    const result = await resultResponse.json();
+    document.querySelector("#faceswap-after").src =
+      `${API}${result.image_url}&t=${Date.now()}`;
+    const m = result.metrics;
+    document.querySelector("#faceswap-metrics").textContent =
+      `顔${m.faces}件 / 髪${m.hair_px}px / 目${m.eye_px}px / ` +
+      `変更${(m.changed_ratio * 100).toFixed(2)}% / ` +
+      `吹き出し変更${m.protected_changed_px}px / ` +
+      `髪色のばらつき${m.hair_dispersion.max_pair_dist ?? "-"}`;
+    document.querySelector("#faceswap-apply").disabled = false;
+    note.textContent = "顔を変更しました。前後を見比べてください";
+  } catch (error) {
+    note.textContent = `変更できませんでした: ${error.message}`;
+  } finally {
+    runButton.disabled = false;
+  }
+});
+
+document.querySelector("#faceswap-apply").addEventListener("click", async () => {
+  try {
+    const response = await fetch(`${API}/api/works/${currentWorkId}/face-swap/apply`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({page_no: currentPageNo}),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    status.textContent = "完成ページへ反映しました";
+  } catch (error) {
+    status.textContent = `反映できませんでした: ${error.message}`;
+  }
+});
+
+
 refreshHistory();
-setStep("scenario");
+setStep("entry");
