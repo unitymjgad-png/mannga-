@@ -1,0 +1,417 @@
+"""顔の変更（追加機能）: 土台ページのヒロインの髪色・目の色を差し替える。
+
+既存の生成フローには触れない追加段階。吹き出し・セリフ・構図は変えず、
+顔矩形の中の髪・目ピクセルだけを色変換する（GPU不要）。
+最終目標「別イラストを入れてヒロインを変更」の第一段階として、
+参照イラストから髪色・目の色を抽出して適用できる。髪型・顔立ちの
+変更は inpainting モデルのライセンス確認後に接続する（未接続）。
+
+色変換は統一方式: 指定色の色相・彩度を全コマで固定し、明度だけ
+元の陰影から取る（顔ごとに明度分布を正規化）。コマごとの明るさ差で
+仕上がり色がばらつかず、暗い陰影にも元の色が残らない。
+"""
+from __future__ import annotations
+
+import colorsys
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+# name -> (hair, eyes) presets offered in the UI
+PRESETS: dict[str, tuple[str, str]] = {
+    "blonde_red": ("#e8c476", "#c81e2b"),
+    "silver_purple": ("#d9dde6", "#7b3fd4"),
+    "pink_green": ("#f2a7c3", "#1e9e6a"),
+    "blue_amber": ("#3a6fd8", "#d88a1e"),
+    "black_brown": ("#23202a", "#5a3a22"),
+    "brown_blue": ("#6b4630", "#2e7fd8"),
+}
+
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+_RGB = re.compile(r"^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$")
+
+
+def parse_color(value) -> tuple[int, int, int]:
+    if isinstance(value, (tuple, list)):
+        if len(value) != 3 or any(not 0 <= int(c) <= 255 for c in value):
+            raise ValueError(f"bad RGB tuple: {value!r}")
+        return tuple(int(c) for c in value)  # type: ignore[return-value]
+    v = str(value).strip()
+    m = _HEX.match(v)
+    if m:
+        h = m.group(1)
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    m = _RGB.match(v)
+    if m:
+        rgb = tuple(int(c) for c in m.groups())
+        if any(c > 255 for c in rgb):
+            raise ValueError(f"RGB out of range: {value!r}")
+        return rgb  # type: ignore[return-value]
+    raise ValueError(f"unrecognised colour: {value!r} (use #RRGGBB or rgb(r,g,b))")
+
+
+def to_hex(rgb) -> str:
+    return "#%02x%02x%02x" % tuple(int(c) for c in rgb)
+
+
+@dataclass(frozen=True)
+class Rect:
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+    source: str = "manual"
+
+    @property
+    def width(self) -> int:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> int:
+        return self.y1 - self.y0
+
+    def clamped(self, size) -> "Rect":
+        w, h = size
+        return Rect(max(0, min(self.x0, w)), max(0, min(self.y0, h)),
+                    max(0, min(self.x1, w)), max(0, min(self.y1, h)),
+                    self.source)
+
+    def to_dict(self) -> dict:
+        return {"x0": self.x0, "y0": self.y0, "x1": self.x1, "y1": self.y1,
+                "source": self.source}
+
+
+def rect_from_dict(data: dict) -> Rect:
+    return Rect(int(data["x0"]), int(data["y0"]), int(data["x1"]),
+                int(data["y1"]), str(data.get("source", "manual")))
+
+
+# ---------------------------------------------------------------- panels
+def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    out, s = [], None
+    for i, v in enumerate(mask):
+        if v and s is None:
+            s = i
+        if s is not None and (not v or i == len(mask) - 1):
+            e = i + 1 if v and i == len(mask) - 1 else i
+            if e > s:
+                out.append((s, e))
+            s = None
+    return out
+
+
+def detect_panels(image: Image.Image, dark_threshold: int = 80) -> list[Rect]:
+    """コマ矩形を投影プロファイル法で検出。失敗時はページ全体。"""
+    a = np.asarray(image.convert("L"))
+    dark = a < dark_threshold
+    h, w = a.shape
+    hlines = [(s + e) // 2 for s, e in _runs(dark.mean(axis=1) > 0.35)]
+    panels = []
+    for top, bottom in zip(hlines, hlines[1:]):
+        if bottom - top < 60:
+            continue
+        strip = dark[top:bottom]
+        vlines = [(s + e) // 2 for s, e in _runs(strip.mean(axis=0) > 0.55)]
+        for left, right in zip(vlines, vlines[1:]):
+            if right - left >= 80:
+                panels.append(Rect(left, top, right, bottom, "panel"))
+    panels = sorted(set(panels), key=lambda p: (round(p.y0 / 40), -p.x0))
+    return panels or [Rect(0, 0, w, h, "panel")]
+
+
+# ------------------------------------------------------- balloon protection
+def _white_components(white: np.ndarray, min_area: int = 1200):
+    """Near-white connected components via run-length union-find."""
+    parent: list[int] = []
+    runs = []  # (y, x0, x1, label)
+    prev: list[tuple[int, int, int]] = []
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for y in range(white.shape[0]):
+        row = white[y]
+        cur = []
+        for x0, x1 in _runs(row):
+            label = len(parent)
+            parent.append(label)
+            for px0, px1, plabel in prev:
+                if px0 < x1 and x0 < px1:
+                    ra, rb = find(label), find(plabel)
+                    if ra != rb:
+                        parent[rb] = ra
+            cur.append((x0, x1, label))
+            runs.append((y, x0, x1, label))
+        prev = cur
+    boxes: dict[int, list[int]] = {}
+    for y, x0, x1, label in runs:
+        root = find(label)
+        box = boxes.setdefault(root, [x0, y, x1, y + 1, 0])
+        box[0] = min(box[0], x0)
+        box[1] = min(box[1], y)
+        box[2] = max(box[2], x1)
+        box[3] = max(box[3], y + 1)
+        box[4] += x1 - x0
+    return [tuple(b) for b in boxes.values() if b[4] >= min_area]
+
+
+def protection_mask(image: Image.Image, panels: list[Rect]) -> np.ndarray:
+    """吹き出し（純白の塊）内部を保護する。セリフも一緒に守られる。"""
+    a = np.asarray(image.convert("RGB")).astype(int)
+    white = (a[:, :, 0] > 248) & (a[:, :, 1] > 248) & (a[:, :, 2] > 248)
+    protect = np.zeros(white.shape, bool)
+    for x0, y0, x1, y1, area in _white_components(white):
+        w, h = x1 - x0, y1 - y0
+        if w > 50 and h > 35 and area / (w * h) > 0.45:
+            if any(p.x0 <= x0 and p.y0 <= y0 and x1 <= p.x1 and y1 <= p.y1
+                   for p in panels):
+                protect[y0:y1, x0:x1] |= white[y0:y1, x0:x1]
+    p = protect.copy()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                   (2, 0), (-2, 0), (0, 2), (0, -2)):
+        p |= np.roll(protect, (dy, dx), axis=(0, 1))
+    # roll の巻き込みを端で消す
+    p[:2, :] = protect[:2, :]
+    p[-2:, :] = protect[-2:, :]
+    p[:, :2] = protect[:, :2]
+    p[:, -2:] = protect[:, -2:]
+    return p
+
+
+def head_mask(size, faces: list[Rect], protect: np.ndarray) -> np.ndarray:
+    m = np.zeros((size[1], size[0]), bool)
+    for f in faces:
+        m[f.y0:f.y1, f.x0:f.x1] = True
+    return m & ~protect
+
+
+# ------------------------------------------------------------ face detect
+def expand_face_to_head(box, size) -> Rect:
+    """YOLOの顔ボックス（正規化座標）を髪を含む頭矩形へ広げる。"""
+    w, h = size
+    x0, y0, x1, y1 = box[0] * w, box[1] * h, box[2] * w, box[3] * h
+    fw, fh = x1 - x0, y1 - y0
+    return Rect(int(x0 - fw * 0.18), int(y0 - fh * 0.62),
+                int(x1 + fw * 0.18), int(y1 + fh * 0.55), "yolo").clamped(size)
+
+
+def detect_faces(image: Image.Image) -> list[Rect]:
+    """YOLOv8 AnimeFace（Mac導入済み）で顔検出。使えない環境では空。"""
+    try:
+        from .lettering import detect_face_boxes
+    except Exception:
+        return []
+    return [expand_face_to_head(b, image.size)
+            for b in detect_face_boxes(image)]
+
+
+# ---------------------------------------------------------------- recolor
+def _zones(shape, faces):
+    zone = np.zeros(shape, bool)
+    eye_zone = np.zeros(shape, bool)
+    for f in faces:
+        zone[f.y0:f.y0 + int(f.height * 0.72), f.x0:f.x1] = True
+        sw = int(f.width * 0.24)
+        zone[f.y0:f.y1, f.x0:f.x0 + sw] = True
+        zone[f.y0:f.y1, f.x1 - sw:f.x1] = True
+        eye_zone[f.y0 + int(f.height * 0.30):f.y0 + int(f.height * 0.68),
+                 f.x0 + int(f.width * 0.12):f.x1 - int(f.width * 0.12)] = True
+    return zone, eye_zone
+
+
+def _sat(a: np.ndarray) -> np.ndarray:
+    mx = a.max(axis=2)
+    return np.where(mx > 0, (mx - a.min(axis=2)) / np.maximum(mx, 1), 0)
+
+
+def detect_hair(a, editable, faces) -> np.ndarray:
+    """暖色の髪（暗い陰影含む）。肌は輝度上限で除外。"""
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mx = a.max(axis=2)
+    zone, _ = _zones(editable.shape, faces)
+    return (editable & zone & (r >= g - 2) & (g >= b - 8)
+            & (r - b > 6) & (_sat(a) > 0.09)
+            & (mx >= 8) & (mx < 205) & (lum < 168))
+
+
+def detect_eyes(a, editable, faces) -> np.ndarray:
+    """目の帯の中の青い虹彩。ハイライト（白）は残る。"""
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    _, eye_zone = _zones(editable.shape, faces)
+    return (editable & eye_zone & (b > 55) & (b > r + 14) & (b > g + 4)
+            & (_sat(a) > 0.20))
+
+
+def _hsv_rgb_single_hue(ht, s_new, v_new):
+    h6 = (ht % 1.0) * 6.0
+    i = int(h6) % 6
+    f = h6 - int(h6)
+    p = v_new * (1 - s_new)
+    q = v_new * (1 - s_new * f)
+    t = v_new * (1 - s_new * (1 - f))
+    table = [(v_new, t, p), (q, v_new, p), (p, v_new, t),
+             (p, q, v_new), (t, p, v_new), (v_new, p, q)]
+    return np.stack(table[i], axis=1)
+
+
+def _face_masks(mask, faces):
+    out = []
+    for f in faces:
+        m = np.zeros_like(mask)
+        m[f.y0:f.y1, f.x0:f.x1] = mask[f.y0:f.y1, f.x0:f.x1]
+        out.append(m)
+    return out
+
+
+def _apply_normalized(a, mask, faces, target, strength, rank_weight=0.7):
+    """指定色の色相・彩度を固定し、明度分布を顔ごとに正規化して適用。"""
+    out = a.copy()
+    if not mask.any():
+        return out
+    ht, st, vt = colorsys.rgb_to_hsv(*(c / 255 for c in target))
+    pooled = a[mask].max(axis=1) / 255.0
+    pool_lo, pool_hi = np.percentile(pooled, [5, 95])
+    for group in _face_masks(mask, faces):
+        if not group.any():
+            continue
+        px = a[group] / 255.0
+        mx = px.max(axis=1)
+        lo, hi = (np.percentile(mx, [5, 95]) if group.sum() >= 30
+                  else (pool_lo, pool_hi))
+        t = (np.full_like(mx, 0.5) if hi - lo < 0.05
+             else np.clip((mx - lo) / (hi - lo), 0, 1) ** 0.92)
+        order = np.argsort(np.argsort(mx))
+        rank_t = order / max(len(mx) - 1, 1)
+        t = rank_weight * rank_t + (1 - rank_weight) * t
+        v_new = np.clip(vt * (0.28 + 0.85 * t), 0.02, 1.0)
+        v_new = np.maximum(v_new, 0.03 + 0.10 * t)
+        s_new = np.full_like(mx, st)
+        s_new = s_new * (1 - 0.30 * np.clip((t - 0.90) / 0.10, 0, 1))
+        new = _hsv_rgb_single_hue(ht, s_new, v_new)
+        out[group] = np.clip((px * (1 - strength) + new * strength) * 255,
+                             0, 255)
+    return out
+
+
+def color_dispersion(image: Image.Image, masks) -> dict:
+    """顔ごとの平均色とばらつき（統一性の指標。小さいほど統一）。"""
+    a = np.asarray(image.convert("RGB")).astype(float)
+    means = [a[m].mean(axis=0) if m.any() else None for m in masks]
+    present = [m for m in means if m is not None]
+    result = {"means": [None if m is None else [round(float(c), 1) for c in m]
+                        for m in means],
+              "std": None, "max_pair_dist": None}
+    if len(present) >= 2:
+        arr = np.array(present)
+        result["std"] = [round(float(c), 2) for c in arr.std(axis=0)]
+        result["max_pair_dist"] = round(max(
+            float(np.linalg.norm(arr[i] - arr[j]))
+            for i in range(len(arr)) for j in range(i)), 2)
+    return result
+
+
+@dataclass
+class FaceSwapResult:
+    image: Image.Image
+    metrics: dict = field(default_factory=dict)
+
+
+def apply_face_swap(image: Image.Image, faces: list[Rect],
+                    hair_color, eye_color,
+                    hair_strength: float = 1.0,
+                    eye_strength: float = 1.0) -> FaceSwapResult:
+    """髪色・目の色を変更。顔矩形の外と吹き出しは無変更を保証する。"""
+    for name, s in (("hair_strength", hair_strength),
+                    ("eye_strength", eye_strength)):
+        if not 0.0 <= s <= 1.0:
+            raise ValueError(f"{name} must be 0..1, got {s}")
+    img = image.convert("RGB")
+    faces = [f.clamped(img.size) for f in faces
+             if f.width > 4 and f.height > 4]
+    if not faces:
+        raise ValueError("顔矩形がありません（検出するか手動で指定してください）")
+    panels = detect_panels(img)
+    protect = protection_mask(img, panels)
+    editable = head_mask(img.size, faces, protect)
+    a = np.asarray(img).astype(np.float32)
+    hair_mask = detect_hair(a, editable, faces)
+    eye_mask = detect_eyes(a, editable, faces) & ~hair_mask
+    out = _apply_normalized(a, hair_mask, faces,
+                            parse_color(hair_color), hair_strength)
+    out = _apply_normalized(out, eye_mask, faces,
+                            parse_color(eye_color), eye_strength,
+                            rank_weight=1.0)
+    out[~editable] = a[~editable]  # 範囲外は元画像で上書きし保証する
+    result = Image.fromarray(out.astype(np.uint8))
+    changed = np.any(a != out, axis=2)
+    metrics = {
+        "faces": len(faces),
+        "panels": len(panels),
+        "hair_px": int(hair_mask.sum()),
+        "eye_px": int(eye_mask.sum()),
+        "changed_px": int(changed.sum()),
+        "changed_ratio": round(float(changed.mean()), 6),
+        "outside_unchanged_ratio": round(
+            float((~changed[~editable]).mean()), 6),
+        "protected_px": int(protect.sum()),
+        "protected_changed_px": int(changed[protect].sum()),
+        "hair_dispersion": color_dispersion(
+            result, _face_masks(hair_mask, faces)),
+        "eye_dispersion": color_dispersion(
+            result, _face_masks(eye_mask, faces)),
+        "hair_color": to_hex(parse_color(hair_color)),
+        "eye_color": to_hex(parse_color(eye_color)),
+    }
+    return FaceSwapResult(image=result, metrics=metrics)
+
+
+# ------------------------------------------------- reference illustration
+def _dominant_color(a: np.ndarray, mask: np.ndarray):
+    if not mask.any():
+        return None, 0
+    px = a[mask]
+    # 彩度の高いピクセルを優先して中央値を取る（陰影・ハイライトを除く）
+    mx, mn = px.max(axis=1), px.min(axis=1)
+    sat = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1), 0)
+    keep = sat >= np.percentile(sat, 60)
+    median = np.median(px[keep], axis=0)
+    return to_hex(median), int(mask.sum())
+
+
+def extract_reference_attributes(image: Image.Image) -> dict:
+    """参照イラストから髪色・目の色を抽出する（ヒロイン変更の入力）。
+
+    顔検出できればその矩形、できなければ中央上部を頭とみなす。
+    モノクロ参照では色が取れないため、その旨を返す。
+    """
+    img = image.convert("RGB")
+    faces = detect_faces(img)
+    if not faces:
+        w, h = img.size
+        faces = [Rect(int(w * 0.22), int(h * 0.02),
+                      int(w * 0.78), int(h * 0.62), "assumed")]
+    editable = head_mask(img.size, faces,
+                         np.zeros((img.size[1], img.size[0]), bool))
+    a = np.asarray(img).astype(np.float32)
+    zone, eye_zone = _zones(editable.shape, faces)
+    sat = _sat(a)
+    lum = 0.299 * a[:, :, 0] + 0.587 * a[:, :, 1] + 0.114 * a[:, :, 2]
+    hair_candidates = editable & zone & (sat > 0.12) & (lum < 200)
+    eye_candidates = editable & eye_zone & (sat > 0.35)
+    hair_color, hair_px = _dominant_color(a, hair_candidates)
+    eye_color, eye_px = _dominant_color(a, eye_candidates)
+    return {
+        "hair_color": hair_color,
+        "eye_color": eye_color,
+        "hair_px": hair_px,
+        "eye_px": eye_px,
+        "faces": [f.to_dict() for f in faces],
+        "note": ("色を抽出しました" if hair_color else
+                 "参照から色を抽出できませんでした（モノクロ等）"),
+    }
