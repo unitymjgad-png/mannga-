@@ -326,19 +326,69 @@ def _remove_background(
     return result.convert("RGBA")
 
 
-def _fit_image(source: Image.Image, width: int, height: int) -> Image.Image:
-    # コマ枠を白帯なしで埋める（切り抜き配置）。
-    # 顔は上寄りに来ることが多いため、縦の切り抜き中心を少し上にする。
+def _fit_window_start(visible: float, span_start: float, span_end: float,
+                      default_centering: float) -> float:
+    """切り抜き窓の開始位置。顔の範囲が窓に収まる位置を優先する。"""
+    excess = 1.0 - visible
+    if excess <= 0:
+        return 0.0
+    default_start = default_centering * excess
+    # 範囲全体が窓に入るなら、既定位置に最も近い収まる位置を選ぶ。
+    low = span_end - visible
+    high = span_start
+    if low <= high:
+        return min(max(default_start, low), high)
+    # 入り切らない場合は範囲の中心に窓を合わせる。
+    center_start = (span_start + span_end) / 2.0 - visible / 2.0
+    return min(max(center_start, 0.0), excess)
+
+
+def _fit_centering(source: Image.Image, width: int, height: int,
+                   faces=None) -> Tuple[float, float]:
+    """切り抜き中心。顔（＋髪の余白）が切れない位置へ寄せる。
+
+    固定中心0.35では、顔が上寄りのコマを横長枠へ入れると頭が
+    切れた（実機目視）。顔検出がある場合は顔範囲を優先する。
+    """
+    width = max(1, width)
+    height = max(1, height)
+    source_ratio = source.width / max(1, source.height)
+    target_ratio = width / height
+    if not faces:
+        return (0.5, 0.35)
+    if source_ratio > target_ratio:
+        visible = target_ratio / source_ratio
+        span_start = min(f[0] - 0.15 * (f[2] - f[0]) for f in faces)
+        span_end = max(f[2] + 0.15 * (f[2] - f[0]) for f in faces)
+        start = _fit_window_start(visible, span_start, span_end, 0.5)
+        return (start / (1.0 - visible) if visible < 1 else 0.5, 0.35)
+    visible = source_ratio / target_ratio
+    # 髪は顔ボックスの上にあるため、上側に顔高さの7割分の余白を取る。
+    span_start = min(f[1] - 0.7 * (f[3] - f[1]) for f in faces)
+    span_end = max(f[3] + 0.2 * (f[3] - f[1]) for f in faces)
+    start = _fit_window_start(visible, span_start, span_end, 0.35)
+    return (0.5, start / (1.0 - visible) if visible < 1 else 0.35)
+
+
+def _fit_image(source: Image.Image, width: int, height: int,
+               faces=None) -> Image.Image:
+    # コマ枠を白帯なしで埋める（切り抜き配置）。顔が切れないよう
+    # 顔検出で切り抜き位置を寄せる。
+    if faces is None:
+        try:
+            faces = detect_face_boxes(source)
+        except Exception:
+            faces = []
     return ImageOps.fit(
         source,
         (max(1, width), max(1, height)),
         method=Image.Resampling.LANCZOS,
-        centering=(0.5, 0.35),
+        centering=_fit_centering(source, width, height, faces),
     )
 
 
 def _fit_transform(
-    source: Image.Image, width: int, height: int
+    source: Image.Image, width: int, height: int, faces=None
 ) -> Tuple[float, float, float]:
     """_fit_image の拡大率と切り抜き開始位置（正規化座標）を返す。
 
@@ -351,13 +401,14 @@ def _fit_transform(
     height = max(1, height)
     source_ratio = source.width / max(1, source.height)
     target_ratio = width / height
+    centering_x, centering_y = _fit_centering(source, width, height, faces)
     if source_ratio > target_ratio:
         # 横が余る: 高さ基準で拡大し、左右を切り抜く
         visible = target_ratio / source_ratio
-        return (1.0 / visible, (1.0 - visible) / 2.0, 0.0)
-    # 縦が余る: 幅基準で拡大し、上下を切り抜く（中心0.35）
+        return (1.0 / visible, centering_x * (1.0 - visible), 0.0)
+    # 縦が余る: 幅基準で拡大し、上下を切り抜く
     visible = source_ratio / target_ratio
-    return (1.0, 0.0, (1.0 - visible) * 0.35)
+    return (1.0, 0.0, centering_y * (1.0 - visible))
 
 
 def _paint_base_panel(
@@ -388,7 +439,14 @@ def _paint_base_panel(
         draw.rectangle(box, fill="white", outline="#111111", width=5)
     face_boxes = []
     if panel_image:
-        fitted = _fit_image(panel_image, frame.width - 10, frame.height - 10)
+        normalized_faces = []
+        if panel_image.mode == "RGBA":
+            try:
+                normalized_faces = detect_face_boxes(panel_image)
+            except Exception:
+                normalized_faces = []
+        fitted = _fit_image(panel_image, frame.width - 10, frame.height - 10,
+                            faces=normalized_faces)
         paste_x = frame.x + (frame.width - fitted.width) // 2
         paste_y = frame.y + (frame.height - fitted.height) // 2
         image.paste(fitted, (paste_x, paste_y), fitted)
@@ -398,9 +456,9 @@ def _paint_base_panel(
             fade = Image.new("RGBA", (frame.width - 10, frame.height - 10), (255, 255, 255, 150))
             image.paste(fade, (paste_x, paste_y), fade)
         if panel_image.mode == "RGBA":
-            normalized_faces = detect_face_boxes(panel_image)
             scale_x, offset_x, offset_y = _fit_transform(
-                panel_image, fitted.width, fitted.height
+                panel_image, fitted.width, fitted.height,
+                faces=normalized_faces,
             )
             source_ratio = panel_image.width / max(1, panel_image.height)
             target_ratio = fitted.width / max(1, fitted.height)
