@@ -1513,6 +1513,7 @@ def generate_reference_images(
     device, torch_dtype = _device_and_dtype(torch_module)
     pipeline = load_image_pipeline(model_path, torch_dtype, pipeline_class)
     pipeline.to(device)
+    enable_vae_tiling(pipeline)
     if device == "cpu":
         pipeline.enable_attention_slicing()
     results = []
@@ -1557,6 +1558,18 @@ def generate_reference_images(
     finally:
         del pipeline
     return {"references": results}
+
+
+def enable_vae_tiling(pipeline):
+    """VAEデコードのメモリを抑える（1.5倍解像度でMPS OOM実機発生）。"""
+    for method in ("enable_vae_tiling", "enable_vae_slicing"):
+        fn = getattr(pipeline, method, None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
+    return pipeline
 
 
 def _device_and_dtype(torch_module):
@@ -1621,6 +1634,7 @@ def generate_panel_images(
             image_encoder=image_encoder,
         )
         pipeline.to(device)
+        enable_vae_tiling(pipeline)
         if device == "cpu":
             pipeline.enable_attention_slicing()
         if ip_config is not None:
@@ -1779,6 +1793,11 @@ def generate_panel_images(
                 # 満点候補が出たら残りは生成しない（無駄な時間を避ける）。
                 if scored["score"] is not None and scored["score"] >= 100:
                     break
+                try:
+                    if device == "mps":
+                        torch_module.mps.empty_cache()
+                except Exception:
+                    pass
                 cand_index += 1
                 if (cand_index >= candidate_limit and total_candidates >= 2
                         and candidate_limit < 6
