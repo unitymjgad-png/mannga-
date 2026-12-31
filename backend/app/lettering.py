@@ -330,6 +330,7 @@ def _draw_tail(
     box: Tuple[int, int, int, int],
     face_box: Tuple[int, int, int, int],
     bubble: str,
+    frame: Tuple[int, int, int, int] = None,
 ) -> None:
     if bubble != "normal":
         return
@@ -348,6 +349,19 @@ def _draw_tail(
         tip_y = face_box[1] if face_y > center_y else face_box[3]
         base_x = min(max(face_x, x0 + 18), x1 - 18)
         points = [(base_x - 10, edge_y), (base_x + 10, edge_y), (face_x, tip_y)]
+    # しっぽがコマ対角の30%を超えると水平に長大化して残像のように
+    # 見えた。先端を顔方向のまま上限長まで切り詰める（向きは保つ）。
+    if frame is not None:
+        import math
+        limit = 0.3 * math.hypot(frame[2], frame[3])
+        base_x = (points[0][0] + points[1][0]) / 2
+        base_y = (points[0][1] + points[1][1]) / 2
+        tip_x, tip_y = points[2]
+        length = math.hypot(tip_x - base_x, tip_y - base_y)
+        if length > limit > 0:
+            ratio = limit / length
+            points[2] = (int(base_x + (tip_x - base_x) * ratio),
+                         int(base_y + (tip_y - base_y) * ratio))
     draw.polygon(points, fill="white")
     draw.line([points[0], points[2], points[1]], fill="#111111", width=2)
 
@@ -418,7 +432,7 @@ def draw_dialogue(
                 dialogue_index,
             )
             if face_box:
-                _draw_tail(draw, box, face_box, bubble)
+                _draw_tail(draw, box, face_box, bubble, frame=frame)
 
         columns = _vertical_columns(text, max(1, (box_height - padding * 2) // (font_size + 8 + tracking)))
         cell = font_size + 8
