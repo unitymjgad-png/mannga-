@@ -7,9 +7,11 @@
 学習画像は自前生成の設定画をIP-Adapter参照にして作る。既存作品の
 画像は学習しない。商用化・配布・公開前提なし（個人利用）。
 
-2キャラ分を1つのLoRAに学習し、キャラごとにトリガートークンを
-分ける。生成側は MANGA_LORA_PATH / MANGA_LORA_WEIGHT /
-MANGA_LORA_TRIGGERS で読み込む。
+既定では全キャラ分を1つのLoRAに学習する。--character を指定すると
+そのキャラだけのLoRAを学習する（単一LoRAではトリガーの弁別が弱く
+特徴が混ざったため、キャラ別LoRAが本命）。生成側は
+MANGA_LORA_PATH / MANGA_LORA_PATHS（名前:path,名前:path）/
+MANGA_LORA_WEIGHT / MANGA_LORA_TRIGGERS で読み込む。
 """
 import argparse
 import json
@@ -188,6 +190,17 @@ def save_lora(unet, out_dir):
         str(out_dir), unet_lora_layers=state, safe_serialization=True)
 
 
+def select_items(items, character=""):
+    """学習対象を選ぶ。character指定時はそのキャラ（名前/name_en）だけ。"""
+    if not character:
+        return list(items)
+    selected = [item for item in items
+                if character in (item.get("character"), item.get("name_en"))]
+    if not selected:
+        raise ValueError("指定キャラの学習画像がありません: {}".format(character))
+    return selected
+
+
 def train_lora(args):
     import torch
     import torch.nn.functional as F
@@ -200,14 +213,15 @@ def train_lora(args):
     environ.setdefault("HF_HUB_OFFLINE", "1")
     dataset_dir = Path(args.dataset)
     manifest = json.loads((dataset_dir / "manifest.json").read_text())
-    items = manifest["items"]
+    items = select_items(manifest["items"], getattr(args, "character", ""))
     # 崩れた学習画像は崩れを覚えるため、候補採点50未満は除外する
     # （除外後20枚を割る場合は元のまま使う）。
+    # キャラ別学習は24枚前後。低得点除外で20枚を割る場合は元のまま使う。
     filtered = [item for item in items if item.get("score", 100) >= 50]
     if len(filtered) >= 20:
         items = filtered
-    if len(items) < 20:
-        raise ValueError("学習画像が20枚未満です: {}".format(len(items)))
+    if len(items) < 12:
+        raise ValueError("学習画像が12枚未満です: {}".format(len(items)))
     model_path = environ.get(
         "MANGA_IMAGE_MODEL",
         "/Users/an/workspace/ComfyUI/models/checkpoints/"
@@ -319,7 +333,8 @@ def train_lora(args):
         "elapsed_sec": round(time.time() - started, 1),
         "max_rss_gb": round(
             resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9, 2),
-        "triggers": manifest.get("triggers", {}),
+        "character": getattr(args, "character", "") or "all",
+        "triggers": {item["character"]: item["trigger"] for item in items},
         "note": "UNetのみLoRA（テキストエンコーダは凍結）。"
                 "既存作品は学習していない。商用化・配布・公開前提なし。",
     }
@@ -349,6 +364,8 @@ def main():
     train.add_argument("--lr", type=float, default=1e-4)
     train.add_argument("--resolution", type=int, default=768)
     train.add_argument("--save-every", type=int, default=100)
+    train.add_argument("--character", default="",
+                       help="このキャラだけのLoRAを学習する（名前かname_en）")
     args = parser.parse_args()
     if args.command == "dataset":
         generate_dataset(args)
