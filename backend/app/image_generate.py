@@ -769,8 +769,12 @@ def _hair_extent(gray, box) -> float:
     densities = []
     for left, right in ((x0 - 0.45 * w, x0 - 0.05 * w),
                         (x1 + 0.05 * w, x1 + 0.45 * w)):
-        crop = gray.crop((max(0, int(left)), max(0, int(y0 + 0.3 * h)),
-                          min(width, int(right)), min(height, int(y1 + 1.1 * h))))
+        box_left, box_right = max(0, int(left)), min(width, int(right))
+        box_top = max(0, int(y0 + 0.3 * h))
+        box_bottom = min(height, int(y1 + 1.1 * h))
+        if box_right <= box_left or box_bottom <= box_top:
+            continue
+        crop = gray.crop((box_left, box_top, box_right, box_bottom))
         if crop.size[0] < 4 or crop.size[1] < 4:
             continue
         if crop.size[0] > 80:
