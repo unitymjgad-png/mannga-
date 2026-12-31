@@ -9,6 +9,7 @@ from PIL import Image
 from .evaluate import clean_json
 from .lettering import detect_face_boxes
 from .models import Dialogue
+from .quality import is_stage_direction_dialogue
 
 
 BUBBLE_TYPES = {"normal", "shout", "thought", "whisper", "monologue"}
@@ -128,6 +129,7 @@ def rewrite_dialogue(
                     "叫び・小声・心の声はアクセントとして全体の2割以下に抑え、基本はnormalにしてください。"
                     "話者は対象コマの登場人物の中から選び、絵にいない人物に喋らせないでください。"
                     "感情の山場のコマでは、説明より短い一言か無言の間を優先してください。"
+                    "textは声に出す言葉のみです。「戸惑い」「驚く」のような感情・動作の説明（ト書き）をtextに入れるのは禁止です。無言なら空配列にしてください。"
                     "\nページ全体: "
                     + json.dumps(page_context, ensure_ascii=False)
                     + "\n対象コマ: "
@@ -176,6 +178,10 @@ def rewrite_dialogue(
                     ):
                         raise DialogueRewriteError("清書結果のセリフ形式が正しくありません")
                     text = item["text"].strip()
+                    # ト書き混入（感情・動作ラベル単独）は吹き出しに
+                    # 出さない。無言の間として落とす。
+                    if is_stage_direction_dialogue(text, panel):
+                        continue
                     # 20字超は全体を失敗させず、句読点で2吹き出しに割る
                     chunks = [text]
                     if len(text) > MAX_DIALOGUE_LENGTH:
