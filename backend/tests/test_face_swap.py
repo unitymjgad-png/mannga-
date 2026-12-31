@@ -153,3 +153,21 @@ def test_face_swap_reference_api(tmp_path, monkeypatch):
         json={"reference_image_base64": b64})
     assert response.status_code == 200
     assert response.json()["hair_color"] is not None
+
+
+def test_apply_face_swap_on_monochrome_page():
+    img = Image.new("RGB", (600, 500), (225, 225, 225))
+    d = ImageDraw.Draw(img)
+    d.rectangle([15, 15, 585, 485], outline=(0, 0, 0), width=4)
+    d.rectangle([180, 70, 420, 320], fill=(35, 35, 35))  # black hair
+    d.ellipse([215, 140, 385, 320], fill=(245, 245, 245))  # face
+    d.ellipse([250, 205, 285, 240], fill=(20, 20, 20))  # dark eyes
+    d.ellipse([320, 205, 355, 240], fill=(20, 20, 20))
+    d.ellipse([430, 60, 560, 160], fill=(255, 255, 255),
+              outline=(0, 0, 0), width=3)
+    faces = [face_swap.Rect(175, 65, 425, 325)]
+    result = face_swap.apply_face_swap(img, faces, "#f2a7c3", "#1e9e6a")
+    assert result.metrics["hair_px"] > 1000
+    assert result.metrics["eye_px"] > 100
+    assert result.metrics["protected_changed_px"] == 0
+    assert result.metrics["outside_unchanged_ratio"] == 1.0
