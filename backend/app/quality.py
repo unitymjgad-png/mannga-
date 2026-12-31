@@ -36,6 +36,38 @@ def is_valid_sfx(sfx: str) -> bool:
     return bool(_SFX_PATTERN.match(text))
 
 
+# セリフに混入しやすいト書き（感情・動作の説明ラベル）。
+# dialogue.textは声に出す言葉のみで、感情はexpression、動作はactionへ。
+_STAGE_DIRECTION_LABELS = {
+    "戸惑い", "戸惑う", "驚き", "驚く", "喜び", "喜ぶ", "悲しみ", "悲しい",
+    "怒り", "怒る", "不安", "緊張", "照れ", "照れる", "笑顔", "微笑む",
+    "泣く", "涙", "ため息", "沈黙", "無言", "考え込む", "見つめる",
+    "振り向く", "歩く", "走る", "立ち止まる", "頷く", "首を振る",
+    "決意", "真剣", "集中", "困った顔", "無邪気な目", "温和", "明るい表情",
+}
+
+
+def is_stage_direction_dialogue(text: str, panel: Dict = None) -> bool:
+    """セリフ文がト書き（感情・動作ラベル単独）かどうか。
+
+    例: 「戸惑い」「（驚く）」「*ため息*」は声に出す言葉ではない。
+    panelのexpression/actionと完全一致する場合もト書き混入とみなす。
+    「戸惑ってる…」のような発話は対象外。
+    """
+    cleaned = str(text or "").strip().strip("「」『』()（）[]【】*＊ 　")
+    cleaned = cleaned.rstrip("。．.！!？?…")
+    if not cleaned:
+        return False
+    if cleaned in _STAGE_DIRECTION_LABELS:
+        return True
+    if panel:
+        for field in ("expression", "action"):
+            value = str(panel.get(field, "") or "").strip()
+            if value and cleaned == value:
+                return True
+    return False
+
+
 def _panel_dialogues(panel: Dict) -> List[Dict]:
     for key in ("dialogue", "draft_dialogue"):
         value = panel.get(key)
@@ -127,6 +159,12 @@ def check_scenario_quality(scenario: Dict) -> List[Dict]:
                 text = str(item.get("text", "")).strip()
                 if not text:
                     continue
+                if is_stage_direction_dialogue(text, panel):
+                    warnings.append({
+                        "page": page_no, "panel": panel_no,
+                        "code": "stage_direction_dialogue",
+                        "message": "セリフ「{}」はト書き（感情・動作の説明）です。dialogue.textは声に出す言葉のみにし、感情はexpression、動作はactionへ入れてください".format(text),
+                    })
                 if len(text) > MAX_DIALOGUE_LENGTH:
                     warnings.append({
                         "page": page_no, "panel": panel_no, "code": "long_dialogue",
@@ -306,7 +344,7 @@ def quality_score(scenario: Dict) -> int:
 
 
 # 生成直後に再試行させるほど重い崩れ
-SEVERE_CODES = {"no_dialogue", "duplicate_dialogue", "explanatory_sfx", "empty_field", "unknown_speaker"}
+SEVERE_CODES = {"no_dialogue", "duplicate_dialogue", "explanatory_sfx", "empty_field", "unknown_speaker", "stage_direction_dialogue"}
 
 
 def severe_warnings(scenario: Dict) -> List[Dict]:
