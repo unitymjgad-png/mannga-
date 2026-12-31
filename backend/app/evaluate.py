@@ -152,6 +152,7 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
         audit_face_cropped,
         audit_ghost_double,
         audit_no_face,
+        audit_tiny_face,
         audit_split_faces,
         audit_split_screen,
         detect_face_boxes,
@@ -192,6 +193,9 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
             for warning in audit_face_cropped(
                     boxes, width, height, composition):
                 audits.append({"panel_no": panel_no, **warning})
+            for warning in audit_tiny_face(
+                    boxes, expected_count, width, height, composition):
+                audits.append({"panel_no": panel_no, **warning})
     return audits
 
 
@@ -204,6 +208,7 @@ GEOMETRY_SCORE_CAPS = {
     "extreme_closeup": 59,
     "ghost_double": 69,
     "face_cropped": 69,
+    "tiny_face": 69,
 }
 
 
