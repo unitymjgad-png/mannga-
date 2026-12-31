@@ -349,11 +349,11 @@ def _draw_tail(
         tip_y = face_box[1] if face_y > center_y else face_box[3]
         base_x = min(max(face_x, x0 + 18), x1 - 18)
         points = [(base_x - 10, edge_y), (base_x + 10, edge_y), (face_x, tip_y)]
-    # しっぽがコマ対角の30%を超えると水平に長大化して残像のように
-    # 見えた。先端を顔方向のまま上限長まで切り詰める（向きは保つ）。
+    # しっぽがコマ対角の22%を超えると水平に長大化して残像のように
+    # 見えた（30%でもコマ5で長大）。先端を上限長まで切り詰める。
     if frame is not None:
         import math
-        limit = 0.3 * math.hypot(frame[2], frame[3])
+        limit = 0.22 * math.hypot(frame[2], frame[3])
         base_x = (points[0][0] + points[1][0]) / 2
         base_y = (points[0][1] + points[1][1]) / 2
         tip_x, tip_y = points[2]
@@ -610,14 +610,14 @@ def choose_dialogue_position(
             if (center[0] - frame_center_x) * (face_center[0] - frame_center_x) <= 0 and center[0] != face_center[0]:
                 opposite = 1
             speaker_distance = abs(center[0] - face_center[0])
-            # しっぽ長さの上限: コマ対角の30%を超えたら超過分を減点し、
+            # しっぽ長さの上限: コマ対角の22%を超えたら超過分を減点し、
             # 話者の顔へ寄せる圧力を強める（長すぎるしっぽは誰のセリフか
-            # 分からなくなる。実機でコマ5の長大なしっぽが残ったため40→30%）。
+            # 分からなくなる。実機でコマ5の長大なしっぽが残ったため30→22%）。
             tail_length = (
                 (center[0] - face_center[0]) ** 2
                 + (center[1] - face_center[1]) ** 2
             ) ** 0.5
-            tail_limit = 0.3 * (width ** 2 + height ** 2) ** 0.5
+            tail_limit = 0.22 * (width ** 2 + height ** 2) ** 0.5
             tail_excess = int(max(0.0, tail_length - tail_limit))
         order_distance = abs(position[0] - ideal_x) + abs(position[1] - ideal_y) * 2
         # ページ単位の読み順: 前の吹き出しより右上へ戻る配置は
