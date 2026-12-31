@@ -37,8 +37,30 @@
         <li data-step="accuracy">5. 精度確認</li>
         <li data-step="confirm">6. 漫画確認</li>
         <li data-step="edit">7. 漫画編集</li>
+        <li data-step="faceswap">8. 顔変更</li>
       </ol>
     </nav>
+
+    <!-- 入口: 2つの大きな選択ボタン -->
+    <section class="wizard-step" id="step-entry">
+      <div class="step-heading entry-heading">
+        <span class="eyebrow">START</span>
+        <h1>どちらをしますか？</h1>
+        <p>作りたいものを選んでください。</p>
+      </div>
+      <div class="entry-grid">
+        <button class="entry-card" id="entry-manga" type="button">
+          <span class="entry-icon" aria-hidden="true">漫</span>
+          <strong>漫画を作りますか</strong>
+          <span class="entry-desc">シナリオから新しい漫画を生成します</span>
+        </button>
+        <button class="entry-card" id="entry-faceswap" type="button">
+          <span class="entry-icon" aria-hidden="true">顔</span>
+          <strong>既存漫画の顔を変えますか</strong>
+          <span class="entry-desc">吹き出しと話はそのまま、髪色・目の色を変えます</span>
+        </button>
+      </div>
+    </section>
 
     <!-- 1. シナリオ入力 -->
     <section class="wizard-step" id="step-scenario">
@@ -307,6 +329,66 @@
       <div class="wizard-nav">
         <button class="button ghost" type="button" data-goto="confirm">← 漫画確認へ戻る</button>
         <button class="button ghost" type="button" data-goto="scenario">最初から新しい作品</button>
+      </div>
+    </section>
+
+    <!-- 8. 顔変更（追加機能） -->
+    <section class="wizard-step" id="step-faceswap" hidden>
+      <div class="step-heading">
+        <span class="eyebrow">STEP 8 / 追加機能</span>
+        <h1>顔を変更する</h1>
+        <p>吹き出し・セリフ・構図は変えず、髪色と目の色だけを変えます。参照イラストを入れると、その髪色・目の色を取り込みます。</p>
+      </div>
+      <section class="wizard-card faceswap-card">
+        <div class="field-row">
+          <label>土台の漫画ページ（未指定なら完成ページ）
+            <input id="faceswap-base-file" type="file" accept="image/*">
+          </label>
+          <label>参照イラスト（ヒロイン変更用・任意）
+            <input id="faceswap-reference-file" type="file" accept="image/*">
+          </label>
+        </div>
+        <div class="field-row">
+          <label>プリセット
+            <select id="faceswap-preset">
+              <option value="">指定色を使う</option>
+              <option value="blonde_red">金髪・赤目</option>
+              <option value="silver_purple">銀髪・紫目</option>
+              <option value="pink_green">桃髪・緑目</option>
+              <option value="blue_amber">青髪・琥珀目</option>
+              <option value="black_brown">黒髪・茶目</option>
+              <option value="brown_blue">茶髪・青目</option>
+            </select>
+          </label>
+          <label>髪の色
+            <input id="faceswap-hair-color" type="color" value="#e8c476">
+          </label>
+          <label>目の色
+            <input id="faceswap-eye-color" type="color" value="#c81e2b">
+          </label>
+        </div>
+        <div class="step-actions">
+          <button id="faceswap-detect" class="button ghost" type="button">顔を検出する</button>
+          <button id="faceswap-run" class="button primary" type="button">顔を変更する</button>
+          <button id="faceswap-apply" class="button ghost" type="button" disabled>完成ページへ反映</button>
+        </div>
+        <p id="faceswap-note" class="step-note" aria-live="polite">まず顔を検出してください。検出できない場合は矩形を手動で直せます。</p>
+        <div id="faceswap-faces" class="faceswap-faces"></div>
+        <div class="faceswap-compare">
+          <figure>
+            <figcaption>変更前</figcaption>
+            <img id="faceswap-before" alt="変更前のページ">
+          </figure>
+          <figure>
+            <figcaption>変更後</figcaption>
+            <img id="faceswap-after" alt="変更後のページ">
+          </figure>
+        </div>
+        <p id="faceswap-metrics" class="step-note" aria-live="polite"></p>
+      </section>
+      <div class="wizard-nav">
+        <button class="button ghost" type="button" data-goto="entry">← 入口へ戻る</button>
+        <button class="button ghost" type="button" data-goto="confirm">漫画確認へ</button>
       </div>
     </section>
 
