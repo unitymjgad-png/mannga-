@@ -167,10 +167,12 @@ def protection_mask(image: Image.Image, panels: list[Rect]) -> np.ndarray:
     protect = np.zeros(white.shape, bool)
     for x0, y0, x1, y1, area in _white_components(white):
         w, h = x1 - x0, y1 - y0
-        if w > 50 and h > 35 and area / (w * h) > 0.45:
-            if any(p.x0 <= x0 and p.y0 <= y0 and x1 <= p.x1 and y1 <= p.y1
-                   for p in panels):
-                protect[y0:y1, x0:x1] |= white[y0:y1, x0:x1]
+        page_area = white.shape[0] * white.shape[1]
+        touches_border = (x0 <= 2 or y0 <= 2 or x1 >= white.shape[1] - 2
+                          or y1 >= white.shape[0] - 2)
+        if (w > 40 and h > 30 and area / (w * h) > 0.40
+                and area < page_area * 0.20 and not touches_border):
+            protect[y0:y1, x0:x1] |= white[y0:y1, x0:x1]
     p = protect.copy()
     for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1),
                    (2, 0), (-2, 0), (0, 2), (0, -2)):
@@ -196,8 +198,8 @@ def expand_face_to_head(box, size) -> Rect:
     w, h = size
     x0, y0, x1, y1 = box[0] * w, box[1] * h, box[2] * w, box[3] * h
     fw, fh = x1 - x0, y1 - y0
-    return Rect(int(x0 - fw * 0.18), int(y0 - fh * 0.62),
-                int(x1 + fw * 0.18), int(y1 + fh * 0.55), "yolo").clamped(size)
+    return Rect(int(x0 - fw * 0.15), int(y0 - fh * 0.45),
+                int(x1 + fw * 0.15), int(y1 + fh * 0.28), "yolo").clamped(size)
 
 
 def detect_faces(image: Image.Image) -> list[Rect]:
@@ -206,8 +208,25 @@ def detect_faces(image: Image.Image) -> list[Rect]:
         from .lettering import detect_face_boxes
     except Exception:
         return []
-    return [expand_face_to_head(b, image.size)
-            for b in detect_face_boxes(image)]
+    faces = [expand_face_to_head(b, image.size)
+             for b in detect_face_boxes(image)]
+    page_area = image.size[0] * image.size[1]
+    faces = [f for f in faces if f.width * f.height <= page_area * 0.35]
+    kept: list[Rect] = []
+    for face in sorted(faces, key=lambda f: f.width * f.height):
+        duplicate = False
+        for other in kept:
+            ix = max(0, min(face.x1, other.x1) - max(face.x0, other.x0))
+            iy = max(0, min(face.y1, other.y1) - max(face.y0, other.y0))
+            inter = ix * iy
+            union = (face.width * face.height
+                     + other.width * other.height - inter)
+            if union and inter / union > 0.45:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(face)
+    return sorted(kept, key=lambda f: (f.y0, -f.x0))
 
 
 # ---------------------------------------------------------------- recolor
@@ -215,11 +234,11 @@ def _zones(shape, faces):
     zone = np.zeros(shape, bool)
     eye_zone = np.zeros(shape, bool)
     for f in faces:
-        zone[f.y0:f.y0 + int(f.height * 0.72), f.x0:f.x1] = True
-        sw = int(f.width * 0.24)
-        zone[f.y0:f.y1, f.x0:f.x0 + sw] = True
-        zone[f.y0:f.y1, f.x1 - sw:f.x1] = True
-        eye_zone[f.y0 + int(f.height * 0.30):f.y0 + int(f.height * 0.68),
+        zone[f.y0:f.y0 + int(f.height * 0.58), f.x0:f.x1] = True
+        sw = int(f.width * 0.18)
+        zone[f.y0:f.y0 + int(f.height * 0.88), f.x0:f.x0 + sw] = True
+        zone[f.y0:f.y0 + int(f.height * 0.88), f.x1 - sw:f.x1] = True
+        eye_zone[f.y0 + int(f.height * 0.34):f.y0 + int(f.height * 0.62),
                  f.x0 + int(f.width * 0.12):f.x1 - int(f.width * 0.12)] = True
     return zone, eye_zone
 
@@ -235,7 +254,7 @@ def detect_hair(a, editable, faces) -> np.ndarray:
     lum = 0.299 * r + 0.587 * g + 0.114 * b
     mx = a.max(axis=2)
     zone, _ = _zones(editable.shape, faces)
-    warm = (r >= g - 2) & (g >= b - 8) & (r - b > 6) & (_sat(a) > 0.09)
+    warm = (r >= g - 2) & (g >= b - 8) & (r - b > 16) & (_sat(a) > 0.17)
     # モノクロ生成ページの黒髪: 無彩色で暗いピクセルも髪として拾う
     neutral_dark = (_sat(a) <= 0.18) & (mx < 115) & (lum < 105)
     return (editable & zone & (warm | neutral_dark)
@@ -249,7 +268,20 @@ def detect_eyes(a, editable, faces) -> np.ndarray:
     blue = (b > 55) & (b > r + 14) & (b > g + 4) & (_sat(a) > 0.20)
     # モノクロの黒目: 目の帯の中の暗い無彩色ピクセル
     dark_iris = (_sat(a) <= 0.25) & (a.max(axis=2) < 95)
-    return editable & eye_zone & (blue | dark_iris)
+    candidates = editable & eye_zone & (blue | dark_iris)
+    # 虹彩サイズの小さな塊だけ残す（髪・服・背景の暗部を除外）
+    keep = np.zeros(candidates.shape, bool)
+    for x0, y0, x1, y1, area in _white_components(candidates, min_area=12):
+        owner = next((f for f in faces
+                      if f.x0 <= x0 and f.y0 <= y0 and x1 <= f.x1
+                      and y1 <= f.y1), None)
+        if owner is None:
+            continue
+        if (area <= owner.width * owner.height * 0.025
+                and (x1 - x0) <= owner.width * 0.38
+                and (y1 - y0) <= owner.height * 0.22):
+            keep[y0:y1, x0:x1] |= candidates[y0:y1, x0:x1]
+    return keep
 
 
 def _hsv_rgb_single_hue(ht, s_new, v_new):
