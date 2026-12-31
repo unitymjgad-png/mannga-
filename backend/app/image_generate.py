@@ -964,6 +964,7 @@ CANDIDATE_AUDIT_PENALTIES = {
     "too_many_faces": 30,
     "ghost_double": 45,
     "tiny_face": 40,
+    "wavy_collapse": 50,
 }
 
 
@@ -1177,6 +1178,8 @@ def score_candidate_image(image, expected_count: int = 0,
     if lettering is not None:
         try:
             for warning in lettering.audit_split_screen(image.convert("RGB")):
+                warnings.append(warning)
+            for warning in lettering.audit_wavy_collapse(image.convert("RGB")):
                 warnings.append(warning)
         except Exception:
             pass
