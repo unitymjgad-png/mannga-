@@ -349,3 +349,57 @@ input:focus, select:focus, textarea:focus { border-color: #77776f; box-shadow: 0
   .storyboard-toolbar label { width: 100%; }
   .storyboard-actions { flex-direction: column; }
 }
+
+/* 入口: 大きな2択ボタン */
+.entry-heading { text-align: center; }
+.entry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 24px;
+  max-width: 920px;
+  margin: 32px auto;
+}
+.entry-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 48px 28px;
+  border: 3px solid currentColor;
+  border-radius: 20px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.entry-card:hover, .entry-card:focus-visible {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+  outline: none;
+}
+.entry-icon { font-size: 64px; line-height: 1; font-weight: 700; }
+.entry-card strong { font-size: 30px; line-height: 1.35; }
+.entry-desc { font-size: 17px; line-height: 1.6; opacity: 0.8; }
+
+/* 顔変更（追加機能） */
+.faceswap-card label { font-size: 16px; }
+.faceswap-card input[type="color"] {
+  width: 72px; height: 48px; padding: 2px; cursor: pointer;
+}
+.faceswap-faces { display: grid; gap: 8px; margin: 12px 0; }
+.faceswap-face-row {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  font-size: 15px;
+}
+.faceswap-face-row input { width: 84px; padding: 8px; font-size: 15px; }
+.faceswap-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px;
+  margin-top: 16px;
+}
+.faceswap-compare figure { margin: 0; text-align: center; }
+.faceswap-compare figcaption { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+.faceswap-compare img { max-width: 100%; border: 1px solid currentColor; }
