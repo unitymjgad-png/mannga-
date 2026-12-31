@@ -674,3 +674,13 @@ def test_face_detail_plan_and_paste():
     cx, cy = (crop[0] + crop[2]) // 2, (crop[1] + crop[3]) // 2
     assert pasted.getpixel((cx, cy))[0] < 30
     assert pasted.getpixel((5, 5))[0] > 240
+
+
+def test_enable_vae_tiling_calls_methods():
+    calls = []
+    class FakePipeline:
+        def enable_vae_tiling(self): calls.append("tiling")
+        def enable_vae_slicing(self): calls.append("slicing")
+    image_generate.enable_vae_tiling(FakePipeline())
+    assert calls == ["tiling", "slicing"]
+    image_generate.enable_vae_tiling(object())  # 無くても落ちない
