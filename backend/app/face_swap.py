@@ -214,6 +214,18 @@ def detect_faces(image: Image.Image) -> list[Rect]:
              for b in detect_face_boxes(image)]
     page_area = image.size[0] * image.size[1]
     faces = [f for f in faces if f.width * f.height <= page_area * 0.35]
+    # 巨大な矩形が別の顔の中心を内包し面積が2.5倍超なら、髪の塊を
+    # 顔と誤検出した重複とみなして落とす（実機コマ5の巨大顔）。
+    # 本物の巨大クローズアップ単独なら内包する相手がいないので残る。
+    faces = [
+        f for f in faces
+        if not any(
+            g is not f
+            and f.x0 <= (g.x0 + g.x1) / 2 <= f.x1
+            and f.y0 <= (g.y0 + g.y1) / 2 <= f.y1
+            and f.width * f.height > 2.5 * max(1, g.width * g.height)
+            for g in faces)
+    ]
     kept: list[Rect] = []
     for face in sorted(faces, key=lambda f: f.width * f.height):
         duplicate = False
@@ -390,10 +402,38 @@ def _hsv_rgb_single_hue(ht, s_new, v_new):
 
 
 def _face_masks(mask, faces):
+    """マスクを顔ごとに分ける。重なる矩形では各ピクセルを
+    最も近い顔中心へ一意に割り当てる。
+
+    巨大顔と通常顔の矩形が重なると、重なり部分が両方の明度
+    正規化で二重に変換され、矩形状の境目が残っていた（実機）。
+    一意割り当てで二重変換と境目をなくす。
+    """
+    if len(faces) <= 1:
+        out = []
+        for f in faces:
+            m = np.zeros_like(mask)
+            m[f.y0:f.y1, f.x0:f.x1] = mask[f.y0:f.y1, f.x0:f.x1]
+            out.append(m)
+        return out
+    ys, xs = np.nonzero(mask)
+    centers = np.array([[(f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2]
+                        for f in faces], dtype=float)
+    # 矩形内にある顔だけを候補にし、中心距離（矩形サイズで正規化）
+    # が最小の顔へ割り当てる。巨大矩形に吸われないようサイズで割る。
+    dist = np.full((len(faces), len(xs)), np.inf)
+    for i, f in enumerate(faces):
+        inside = ((xs >= f.x0) & (xs < f.x1)
+                  & (ys >= f.y0) & (ys < f.y1))
+        scale = max(1.0, (f.width + f.height) / 2)
+        d = np.hypot(xs - centers[i, 0], ys - centers[i, 1]) / scale
+        dist[i] = np.where(inside, d, np.inf)
+    owner = np.argmin(dist, axis=0)
     out = []
-    for f in faces:
+    for i in range(len(faces)):
         m = np.zeros_like(mask)
-        m[f.y0:f.y1, f.x0:f.x1] = mask[f.y0:f.y1, f.x0:f.x1]
+        sel = (owner == i) & np.isfinite(dist[i])
+        m[ys[sel], xs[sel]] = True
         out.append(m)
     return out
 
