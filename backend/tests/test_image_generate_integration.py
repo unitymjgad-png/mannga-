@@ -516,3 +516,11 @@ def test_hair_specs_merges_same_tone():
     from backend.app.image_generate import hair_specs
     prompt = "(black medium hair:1.25), (white long hair:1.25), (white hair:1.25)"
     assert sorted(hair_specs(prompt)) == [("dark", 2), ("light", 3)]
+
+
+def test_hair_extent_face_at_edge_does_not_crash():
+    from PIL import Image
+    from backend.app.image_generate import _hair_extent
+    gray = Image.new("L", (200, 200), 128)
+    assert _hair_extent(gray, (170, 20, 200, 80)) >= 0
+    assert _hair_extent(gray, (0, 170, 40, 200)) >= 0
