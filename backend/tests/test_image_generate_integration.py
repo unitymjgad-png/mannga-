@@ -486,7 +486,7 @@ def test_hair_swap_penalty_detects_swapped_tones():
     ok_img, boxes = _two_face_image(light_long=True)
     assert hair_swap_penalty(ok_img, boxes, prompt) == 0
     swapped_img, boxes = _two_face_image(light_long=False)
-    assert hair_swap_penalty(swapped_img, boxes, prompt) == 35.0
+    assert hair_swap_penalty(swapped_img, boxes, prompt) == 45.0
     # 長さ指定が同じなら同定できないので減点しない
     assert hair_swap_penalty(swapped_img, boxes,
                               "white hair, black hair") == 0
@@ -497,6 +497,10 @@ def test_audit_face_cropped_edges():
     assert audit_face_cropped([(60, 0, 140, 80)], 400, 400, "wide_shot")[0]["code"] == "face_cropped"
     assert audit_face_cropped([(0, 60, 80, 140)], 400, 400, "wide_shot")
     assert audit_face_cropped([(60, 60, 140, 140)], 400, 400, "wide_shot") == []
+    # 端から数%以内は髪・額の見切れ疑い（実機コマ3・4）
+    assert audit_face_cropped([(60, 8, 140, 88)], 400, 400, "medium_shot")
+    assert audit_face_cropped([(392, 60, 400, 140)], 400, 400, "medium_shot")
+    assert audit_face_cropped([(60, 320, 140, 400)], 400, 400, "medium_shot")
     assert audit_face_cropped([(60, 0, 140, 80)], 400, 400, "detail") == []
 
 
