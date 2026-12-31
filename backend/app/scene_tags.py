@@ -141,10 +141,10 @@ def check_scene_tags(panels: List[Dict]) -> List[Dict]:
 # 表情の強さ（穏やか→高揚）。成人同士の合意ある関係前提で、
 # 表情・視線・頬の陰影という構造として扱う（モノクロ前提）。
 EXPRESSION_LEVELS = {
-    0: "calm gentle expression, relaxed eyes",
-    1: "soft warm expression, gentle gaze, slight smile",
-    2: "emotional expression, intense gaze, flushed cheeks rendered as screentone shading, parted lips",
-    3: "overwhelmed emotional expression, teary shining eyes, deep blush as screentone, trembling lips, face close-up",
+    0: "calm gentle expression",
+    1: "soft warm expression, slight smile",
+    2: "emotional expression, intense gaze, parted lips",
+    3: "overwhelmed expression, teary eyes, trembling lips",
 }
 
 
