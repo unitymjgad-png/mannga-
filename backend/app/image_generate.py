@@ -829,6 +829,7 @@ CANDIDATE_AUDIT_PENALTIES = {
     "extreme_closeup": 45,
     "too_many_faces": 30,
     "ghost_double": 45,
+    "tiny_face": 40,
 }
 
 
@@ -1018,6 +1019,8 @@ def score_candidate_image(image, expected_count: int = 0,
                 lettering.audit_extreme_closeup(boxes, width, height, composition),
                 lettering.audit_ghost_double(boxes, expected_count, width),
                 lettering.audit_face_cropped(boxes, width, height, composition),
+                lettering.audit_tiny_face(
+                    boxes, expected_count, width, height, composition),
             ):
                 warnings.extend(audit)
             if expected_count > 0:
