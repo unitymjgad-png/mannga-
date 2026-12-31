@@ -106,32 +106,55 @@ def training_plan(image_count: int, resolution: int = 768,
 # 学習画像のバリエーション（表情・角度・構図）。不変要素（髪・性別・
 # 服装）は固定ブロック側で毎回同じにし、ここでは可変要素だけを変える。
 # 可変要素をキャプションには入れないため、LoRAは不変要素だけを覚える。
+# 構図分散（2027-01-01）: 顔寄り（bust/upper body）偏重だとLoRAが
+# 寄り構図を引いてコマ生成でextreme_closeupが多発した。引き
+# （full body / wide shot / cowboy shot）・横顔・後ろ姿を混ぜ、
+# 寄りは全体の1/3以下に抑える。
 VARIATIONS = (
     "neutral expression, facing viewer, upper body",
     "gentle smile, facing viewer, bust portrait",
-    "serious expression, three-quarter view, upper body",
-    "surprised expression, facing viewer, bust portrait",
-    "soft smile, looking to the side, upper body",
-    "determined expression, slight low angle, upper body",
-    "calm expression, profile view, bust portrait",
-    "happy smile, head tilt, upper body",
-    "worried expression, three-quarter view, bust portrait",
-    "neutral expression, looking down, upper body",
-    "gentle smile, slight high angle, upper body",
-    "embarrassed blush, facing viewer, bust portrait",
-    "calm expression, facing viewer, waist up",
-    "soft smile, three-quarter view, waist up",
-    "serious expression, facing viewer, bust portrait",
-    "surprised expression, looking to the side, upper body",
-    "gentle smile, profile view, upper body",
-    "neutral expression, slight low angle, bust portrait",
+    "serious expression, three-quarter view, waist up",
+    "surprised expression, facing viewer, cowboy shot",
+    "soft smile, looking to the side, full body, standing",
+    "determined expression, slight low angle, waist up",
+    "calm expression, profile view, upper body",
+    "happy smile, head tilt, waist up",
+    "worried expression, three-quarter view, cowboy shot",
+    "neutral expression, looking down, wide shot, character small in frame",
+    "gentle smile, slight high angle, waist up",
+    "embarrassed blush, facing viewer, upper body",
+    "calm expression, from behind, back view, waist up",
+    "soft smile, three-quarter view, full body, standing",
+    "serious expression, profile view, waist up",
+    "surprised expression, looking to the side, cowboy shot",
+    "gentle smile, from behind, looking over shoulder, upper body",
+    "neutral expression, slight low angle, wide shot, character small in frame",
     "determined expression, facing viewer, waist up",
     "calm expression, head tilt, bust portrait",
-    "happy smile, three-quarter view, upper body",
-    "worried expression, facing viewer, upper body",
-    "soft smile, looking down, bust portrait",
-    "neutral expression, looking to the side, waist up",
+    "happy smile, three-quarter view, full body, walking",
+    "worried expression, facing viewer, waist up",
+    "soft smile, looking down, cowboy shot",
+    "neutral expression, looking to the side, wide shot, character small in frame",
 )
+
+
+def composition_counts(variations=VARIATIONS) -> dict:
+    """学習画像の構図内訳（寄り偏重チェック用）。"""
+    counts = {"close": 0, "medium": 0, "wide": 0,
+              "profile": 0, "back": 0}
+    for variation in variations:
+        text = str(variation).lower()
+        if "bust portrait" in text or "upper body" in text:
+            counts["close"] += 1
+        elif "wide shot" in text or "full body" in text:
+            counts["wide"] += 1
+        else:
+            counts["medium"] += 1
+        if "profile" in text:
+            counts["profile"] += 1
+        if "back view" in text or "from behind" in text:
+            counts["back"] += 1
+    return counts
 
 
 def variation_prompt(fixed_block: str, variation: str) -> str:
