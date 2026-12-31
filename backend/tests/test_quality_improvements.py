@@ -336,3 +336,54 @@ def test_composition_negative_blocks_empty_room_for_character_panels():
     assert "empty room" in with_char and "no people" in with_char
     scenery = composition_negative({"composition": "wide_shot", "characters": []})
     assert "empty room" not in scenery
+
+
+def test_back_view_blocked_unless_explicitly_staged():
+    from backend.app.image_generate import build_panel_prompt, composition_negative
+    panel = {
+        "composition": "wide_shot",
+        "characters": ["春樹"],
+        "action": "駅前で待つ",
+        "image_description_en": "Haruki waits in front of the station.",
+    }
+    # 後ろ姿で顔が見えない崩れを生成側で止め、顔向きを明示する
+    assert "back view" in composition_negative(panel)
+    assert "faces visible" in build_panel_prompt(panel)
+    # 後ろ姿が演出として明示されたコマは例外
+    staged = {**panel, "action": "後ろ姿で駅を見つめる"}
+    assert "back view" not in composition_negative(staged)
+    assert "faces visible" not in build_panel_prompt(staged)
+    scenery = {**panel, "characters": []}
+    assert "back view" not in composition_negative(scenery)
+
+
+def test_panel_prompt_stays_within_clip_token_budget():
+    # 実機で85語=130トークンとなり場面描写が切れた。固定ブロック入りの
+    # 典型コマでも62語前後に収め、描写と固定タグを切らさない。
+    bible = {
+        "characters": [
+            {"name": "春樹", "name_en": "Haruki",
+             "prompt_block": "1boy, Haruki, (black medium hair:1.25), "
+                             "medium-toned knit sweater, khaki pants, dark-toned eyes",
+             "negative_block": "", "reference_image": "", "lora": "",
+             "lora_weight": None, "ip_adapter_weight": None},
+            {"name": "蒼音", "name_en": "Aoi",
+             "prompt_block": "1girl, Aoi, (white long hair:1.25), "
+                             "light-toned sweater, pointed-toe pumps, warm amber eyes",
+             "negative_block": "", "reference_image": "", "lora": "",
+             "lora_weight": None, "ip_adapter_weight": None},
+        ],
+        "style_profile": "",
+        "locations": [],
+    }
+    panel = {
+        "composition": "over_shoulder",
+        "characters": ["春樹", "蒼音"],
+        "image_description_en": (
+            "Medium shot of Haruki and Aoi at a cafe table, "
+            "reaching toward each other with warm expressions."),
+    }
+    prompt = build_panel_prompt(panel, bible=bible)
+    assert len(prompt.split()) <= 78
+    assert "reaching toward each other" in prompt
+    assert "white long hair" in prompt and "faces visible" in prompt
