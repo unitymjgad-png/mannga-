@@ -272,7 +272,7 @@ def _skin_mask(a, faces) -> np.ndarray:
     return center & (warm_skin | pale_skin)
 
 
-def _bright_hair(a, editable, faces) -> np.ndarray:
+def _bright_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
     """明るい髪（白髪・銀髪等、モノクロでは明るい無彩色）。
 
     背景と分けるため、頭頂部（矩形上42%）と左右の側帯だけを対象に
@@ -289,6 +289,9 @@ def _bright_hair(a, editable, faces) -> np.ndarray:
         zone[f.y0:f.y0 + int(f.height * 0.88), f.x1 - sw:f.x1] = True
     bright = (editable & zone & (_sat(a) <= 0.22) & (lum >= 135)
               & (lum < 248) & ~_skin_mask(a, faces))
+    if panel_mask is not None:
+        # ページ余白やコマ外の背景を明るい髪と誤認しない。
+        bright &= panel_mask
     keep = np.zeros_like(bright)
     for x0, y0, x1, y1, area in _white_components(bright, min_area=40):
         owner = next((f for f in faces
@@ -302,11 +305,15 @@ def _bright_hair(a, editable, faces) -> np.ndarray:
                        x1 >= owner.x1 - 2))
         if touches >= 3 and area > owner.width * owner.height * 0.18:
             continue
+        # 頭矩形の上端に幅広く接する塊は背景帯。髪の塊は輪郭が
+        # 丸く、上端いっぱいまで広がらない。
+        if y0 <= owner.y0 + 2 and (x1 - x0) > owner.width * 0.72:
+            continue
         keep[y0:y1, x0:x1] |= bright[y0:y1, x0:x1]
     return keep
 
 
-def detect_hair(a, editable, faces) -> np.ndarray:
+def detect_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
     """髪ピクセル（暖色・黒髪・明るい髪）。肌は除外する。"""
     r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
     lum = 0.299 * r + 0.587 * g + 0.114 * b
@@ -317,7 +324,7 @@ def detect_hair(a, editable, faces) -> np.ndarray:
     neutral_dark = (_sat(a) <= 0.18) & (mx < 115) & (lum < 105)
     dark = (editable & zone & (warm | neutral_dark)
             & (mx >= 8) & (mx < 205) & (lum < 168))
-    return (dark | _bright_hair(a, editable, faces)) & ~_skin_mask(a, faces)
+    return (dark | _bright_hair(a, editable, faces, panel_mask)) & ~_skin_mask(a, faces)
 
 
 def detect_eyes(a, editable, faces) -> np.ndarray:
@@ -436,7 +443,10 @@ def apply_face_swap(image: Image.Image, faces: list[Rect],
     editable = head_mask(img.size, faces, protect)
     a = np.asarray(img).astype(np.float32)
     eye_mask = detect_eyes(a, editable, faces)
-    hair_mask = detect_hair(a, editable, faces) & ~eye_mask
+    panel_mask = np.zeros(editable.shape, bool)
+    for panel in panels:
+        panel_mask[panel.y0:panel.y1, panel.x0:panel.x1] = True
+    hair_mask = detect_hair(a, editable, faces, panel_mask) & ~eye_mask
     out = _apply_normalized(a, hair_mask, faces,
                             parse_color(hair_color), hair_strength)
     out = _apply_normalized(out, eye_mask, faces,
