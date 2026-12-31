@@ -1,6 +1,7 @@
 """Runtime diagnostics for local Ollama and Diffusers image generation."""
 
 import importlib.util
+import os
 from pathlib import Path
 from typing import Iterable
 
@@ -67,10 +68,42 @@ def check_ollama(
         }
 
 
+def check_ip_adapter(environ=None) -> dict:
+    """IP-Adapter併用状態（設定画面/診断で確認できるようにする）。
+
+    MANGA_IP_ADAPTER_PATH / ENCODER が両方あり実在すればready、
+    どちらもなければdisabled、片方だけ・実在しない場合はnot_ready。
+    scale既定0.75（実機検証済み値）。
+    """
+    environ = os.environ if environ is None else environ
+    adapter = str(environ.get("MANGA_IP_ADAPTER_PATH", "") or "").strip()
+    encoder = str(environ.get("MANGA_IP_ADAPTER_ENCODER", "") or "").strip()
+    try:
+        scale = float(environ.get("MANGA_IP_ADAPTER_SCALE", "0.75"))
+    except (TypeError, ValueError):
+        scale = 0.75
+    if not adapter and not encoder:
+        status = "disabled"
+    elif adapter and encoder and Path(adapter).expanduser().is_file() \
+            and Path(encoder).expanduser().exists():
+        status = "ready"
+    else:
+        status = "not_ready"
+    return {
+        "status": status,
+        "adapter_path": adapter,
+        "encoder_path": encoder,
+        "adapter_exists": bool(adapter) and Path(adapter).expanduser().is_file(),
+        "encoder_exists": bool(encoder) and Path(encoder).expanduser().exists(),
+        "scale": scale,
+    }
+
+
 def check_image_backend(
     model_path: str,
     lora_path: str = "",
     lora_weight: float = 0.0,
+    environ=None,
 ) -> dict:
     """Validate model paths, LoRA settings, and importable inference libraries."""
     model = str(model_path or "").strip()
@@ -137,5 +170,6 @@ def check_image_backend(
         "lora_status": lora_status,
         "lora_weight": weight,
         "dependencies": dependencies,
+        "ip_adapter": check_ip_adapter(environ),
         "errors": errors,
     }
