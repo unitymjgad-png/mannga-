@@ -136,12 +136,30 @@ def check_image_backend(
     except (TypeError, ValueError):
         weight = float("nan")
     lora = str(lora_path or "").strip()
+    # キャラ別LoRA（MANGA_LORA_PATHS=名前:path,名前:path）も有効な設定。
+    environ = environ if environ is not None else {}
+    character_loras = {}
+    for part in str(environ.get("MANGA_LORA_PATHS", "") or "").split(","):
+        part = part.strip()
+        if part and ":" in part:
+            name, path = part.split(":", 1)
+            if name.strip() and path.strip():
+                character_loras[name.strip()] = path.strip()
     if not 0.0 <= weight <= 1.0:
         lora_status = "invalid_weight"
         lora_error = "MANGA_LORA_WEIGHT must be between 0 and 1"
-    elif weight == 0:
+    elif weight == 0 and not character_loras:
         lora_status = "disabled"
         lora_error = None
+    elif character_loras:
+        missing = [name for name, path in character_loras.items()
+                   if not Path(path).expanduser().exists()]
+        if missing:
+            lora_status = "missing_file"
+            lora_error = "Character LoRA path does not exist: " + ",".join(missing)
+        else:
+            lora_status = "ready"
+            lora_error = None
     elif not lora:
         lora_status = "missing_path"
         lora_error = "Set MANGA_LORA_PATH when LoRA weight is greater than zero"
@@ -169,6 +187,7 @@ def check_image_backend(
         "model_exists": model_exists,
         "lora_status": lora_status,
         "lora_weight": weight,
+        "character_loras": character_loras,
         "dependencies": dependencies,
         "ip_adapter": check_ip_adapter(environ),
         "errors": errors,
