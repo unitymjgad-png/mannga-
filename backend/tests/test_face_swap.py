@@ -198,3 +198,26 @@ def test_bright_hair_recolored_and_skin_kept():
     assert tuple(out[330, 300]) == (250, 220, 195)
     assert result.metrics["protected_changed_px"] == 0
     assert result.metrics["outside_unchanged_ratio"] == 1.0
+
+
+def test_dark_background_not_recolored_but_hair_is():
+    """暗い背景帯は髪色に誤変換せず、囲まれた黒髪は染まる。"""
+    img = Image.new("RGB", (600, 500), (40, 40, 44))  # dark background
+    d = ImageDraw.Draw(img)
+    d.rectangle([15, 15, 585, 485], outline=(0, 0, 0), width=4)
+    # black hair mass enclosed by lineart, rounded top (corners are bg)
+    d.ellipse([190, 80, 410, 360], fill=(25, 25, 25),
+              outline=(0, 0, 0), width=3)
+    d.ellipse([230, 170, 370, 340], fill=(245, 245, 245))
+    d.ellipse([258, 230, 288, 262], fill=(20, 20, 20))
+    d.ellipse([315, 230, 345, 262], fill=(20, 20, 20))
+    faces = [face_swap.Rect(180, 70, 420, 370)]
+    result = face_swap.apply_face_swap(img, faces, "#f2a7c3", "#1e9e6a")
+    out = np.asarray(result.image).astype(int)
+    # hair top became pinkish
+    assert out[105, 300][0] - out[105, 300][2] > 20, out[105, 300]
+    # background corners inside the head rect stayed dark neutral
+    for y, x in ((80, 190), (80, 410), (95, 200)):
+        px = out[y, x]
+        assert abs(int(px[0]) - int(px[2])) <= 8, (y, x, px)
+    assert result.metrics["outside_unchanged_ratio"] == 1.0
