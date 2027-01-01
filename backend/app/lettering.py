@@ -1127,3 +1127,78 @@ def audit_stripe_collapse(image) -> list:
         "code": "stripe_collapse",
         "message": "画面全体が横縞状に崩壊している疑いがあります（再生成推奨）",
     }]
+
+
+# 構図ごとに許容する単独コマの顔の大きさ（枠高さ・幅に対する比率）。
+# wide/medium指定なのに顔が枠高さ6割超なら巨大髪寄り・目アップ崩れ。
+# 実候補35枚で校正: wide_shot単独の採用候補は顔高さ0.65・幅0.37で
+# 巨大髪寄り、正常なバストアップ候補は高さ0.33・幅0.27だった。
+# close_up_eyesはバストアップ固定のため高さ0.72・幅0.60まで許容し、
+# それを超える目の巨大クローズアップだけ落とす。
+_SOLO_FACE_LIMITS = {
+    "close_up_eyes": (0.72, 0.60),
+    "detail": (0.85, 0.85),
+}
+_SOLO_FACE_LIMIT_DEFAULT = (0.58, 0.50)
+
+
+def audit_oversized_face(face_boxes, expected_count: int = 0,
+                         frame_width: int = 0, frame_height: int = 0,
+                         composition: str = "") -> list:
+    """単独コマで構図に対して顔が大きすぎる巨大寄りの検出。
+
+    2人コマは顔が大きくても正常な寄りがあり得るため単独のみ対象。
+    extreme_closeup（面積40%超等）より手前の、wide指定なのに
+    顔と髪で画面が埋まる候補を候補選択で退けるための監査。
+    """
+    if expected_count != 1 or not face_boxes:
+        return []
+    if (composition or "") in NO_FACE_OK_COMPOSITIONS | {"object_closeup"}:
+        return []
+    if not frame_width or not frame_height:
+        return []
+    height_limit, width_limit = _SOLO_FACE_LIMITS.get(
+        composition or "", _SOLO_FACE_LIMIT_DEFAULT
+    )
+    for box in face_boxes:
+        w = (box[2] - box[0]) / frame_width
+        h = (box[3] - box[1]) / frame_height
+        if h > height_limit or w > width_limit:
+            return [{
+                "code": "oversized_face",
+                "message": "単独コマで顔と髪が画面を埋める巨大寄りです（再生成推奨）",
+            }]
+    return []
+
+
+def audit_hair_mass(image, face_boxes, frame_width: int = 0,
+                    frame_height: int = 0, composition: str = "") -> list:
+    """髪の塊が画面の大半を占め顔が小さいコマの検出。
+
+    実候補35枚で校正: 後ろ向きの髪塊コマは暗部（輝度90未満）が
+    64%で顔面積7%だった。他の正常候補は暗部55%以下か、
+    暗部が多くても顔面積が大きく（巨大寄りは別監査で落とす）。
+    暗部58%超かつ最大顔面積25%未満のときだけ警告する。
+    """
+    if (composition or "") in NO_FACE_OK_COMPOSITIONS | {"detail", "object_closeup"}:
+        return []
+    if not frame_width or not frame_height or not face_boxes:
+        return []
+    max_face_area = max(
+        max(0, box[2] - box[0]) * max(0, box[3] - box[1])
+        for box in face_boxes
+    ) / (frame_width * frame_height)
+    if max_face_area >= 0.25:
+        return []
+    try:
+        gray = image.convert("L").resize((128, 128))
+    except Exception:
+        return []
+    pixels = list(gray.getdata())
+    dark_ratio = sum(1 for p in pixels if p < 90) / len(pixels)
+    if dark_ratio <= 0.58:
+        return []
+    return [{
+        "code": "hair_mass",
+        "message": "髪の塊が画面の大半を占めて顔が小さい疑いがあります（再生成推奨）",
+    }]
