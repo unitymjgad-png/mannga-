@@ -307,7 +307,8 @@ def _bright_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
     return _drop_background_components(bright, faces)
 
 
-def _drop_background_components(mask, faces, area_ratio=0.18):
+def _drop_background_components(mask, faces, area_ratio=0.18,
+                                corner_threshold=0.45, band_width=0.62):
     """頭矩形の外縁に広く接する塊（背景）を落とす。
 
     背景は頭矩形の上端と左右端の両方に広く接する。髪の塊は
@@ -332,11 +333,13 @@ def _drop_background_components(mask, faces, area_ratio=0.18):
                         owner.x0:owner.x0 + cw].mean()
         corner_r = mask[owner.y0:owner.y0 + ch,
                         owner.x1 - cw:owner.x1].mean()
-        if (touches >= 3 and corner_l > 0.45 and corner_r > 0.45
+        if (touches >= 3 and corner_l > corner_threshold
+                and corner_r > corner_threshold
                 and area > owner.width * owner.height * area_ratio):
             continue
-        if (y0 <= owner.y0 + 2 and (x1 - x0) > owner.width * 0.62
-                and corner_l > 0.45 and corner_r > 0.45):
+        if (y0 <= owner.y0 + 2 and (x1 - x0) > owner.width * band_width
+                and corner_l > corner_threshold
+                and corner_r > corner_threshold):
             continue
         # 頭矩形の下半分から始まる塊は服・下部の背景。髪の塊は
         # 頭頂部からつながるため、上端は矩形の上55%以内にある。
@@ -361,8 +364,14 @@ def detect_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
         dark &= panel_mask
     # 暗い背景（夜・影の壁）が頭矩形の帯に入ると髪色に誤変換
     # されていた。明るい髪と同じ塊判定で背景を落とす。黒髪の
-    # 塊は大きいため面積閾値は明髪より緩める。
-    dark = _drop_background_components(dark, faces, area_ratio=0.30)
+    # 塊は大きいため面積閾値は明髪より緩める。巨大寄りの暗髪は
+    # 頭矩形の上両角を6〜7割埋めるため、角占有率0.45では髪塊
+    # 自体を背景と誤判定して染まりが部分的になった（実機ページ55）。
+    # 暗髪は角0.80・帯幅0.88まで緩め、背景帯（角ほぼ全面・
+    # 全幅）だけを落とす。
+    dark = _drop_background_components(
+        dark, faces, area_ratio=0.30,
+        corner_threshold=0.80, band_width=0.88)
     return (dark | _bright_hair(a, editable, faces, panel_mask)) & ~_skin_mask(a, faces)
 
 
