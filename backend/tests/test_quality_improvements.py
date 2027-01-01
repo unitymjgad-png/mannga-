@@ -427,3 +427,21 @@ def test_two_person_prompt_fits_clip_budget_and_binds_gender():
     # 名前は性別名詞へ寄せて動作と結び付ける
     assert "Haruki" not in prompt and "Aoi" not in prompt
     assert "the boy" in prompt and "the girl" in prompt
+
+
+def test_count_phrase_gender_found_after_lora_trigger(monkeypatch):
+    """LoRAトリガーが固定ブロック先頭にあると人数句へ性別が出なかった。
+
+    実プロンプトが「solo, 構図句, ..., 1boy」となり性別が後方へ
+    埋もれていた。人数句（先頭）に性別タグが出ることを固定する。
+    """
+    from backend.app.image_generate import _character_count_phrase
+    solo = {"characters": ["春樹"]}
+    blocks = ["chrharuki6ca3ca, 1boy, Haruki, black medium hair, sweater"]
+    assert _character_count_phrase(solo, blocks) == "solo, 1boy"
+    pair = {"characters": ["春樹", "蒼音"]}
+    blocks2 = blocks + ["chraoi72deeb, 1girl, Aoi, white long hair, sweater"]
+    assert _character_count_phrase(pair, blocks2).startswith("1boy and 1girl")
+    # トリガーなし（性別が先頭）の従来形も壊れない
+    assert _character_count_phrase(
+        solo, ["1girl, Aoi, white long hair"]) == "solo, 1girl"
