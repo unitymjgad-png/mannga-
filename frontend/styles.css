@@ -403,3 +403,10 @@ input:focus, select:focus, textarea:focus { border-color: #77776f; box-shadow: 0
 .faceswap-compare figure { margin: 0; text-align: center; }
 .faceswap-compare figcaption { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
 .faceswap-compare img { max-width: 100%; border: 1px solid currentColor; }
+
+.layout-proposals { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.layout-proposal-card { display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+  padding: 10px; border: 2px solid #999; border-radius: 8px; background: #fff; cursor: pointer; }
+.layout-proposal-card.selected { border-color: #111; outline: 2px solid #111; }
+.layout-proposal-card svg { width: 120px; height: 160px; background: #f7f2e8; }
+.layout-proposal-card svg rect { fill: #fff; stroke: #111; stroke-width: 1.5; }
