@@ -294,6 +294,7 @@ def frame_aspects_for_pages(pages: list) -> dict:
         TEMPLATES, choose_template = _layout.TEMPLATES, _layout.choose_template
         reshape_frames = _layout.reshape_frames
         weighted_frames = _layout.weighted_frames
+        frames_for_proposal = _layout.frames_for_proposal
     except Exception:
         return {}
     aspects = {}
@@ -305,9 +306,13 @@ def frame_aspects_for_pages(pages: list) -> dict:
         try:
             template_id = choose_template(len(panels))
             frames = TEMPLATES[template_id]
-            # 生成後のレイアウト（reshape+重要度加重）と同じ枠で生成する。
-            # 形変更を生成後に行うと切り抜きで劣化するため、生成前に確定。
-            if template_id.startswith("dynamic-"):
+            # 生成後のレイアウトと同じ枠で生成する。形変更を生成後に
+            # 行うと切り抜きで劣化するため、生成前に確定させる。
+            # 選択済みのレイアウト案があればその枠、なければ従来どおり。
+            proposal = page.get("layout_proposal", "") if isinstance(page, dict) else ""
+            if proposal in ("A", "B", "C"):
+                frames = frames_for_proposal(panels, template_id, proposal)
+            elif template_id.startswith("dynamic-"):
                 frames = weighted_frames(reshape_frames(frames, panels), panels)
         except Exception:
             offset += len(panels)
@@ -1148,7 +1153,13 @@ def hair_swap_penalty(image, boxes, prompt: str = "") -> float:
     if "light" not in (tone_a, tone_b) or "dark" not in (tone_a, tone_b):
         return 0.0
     _penalty, luminance = hair_tone_penalty(image, boxes, prompt)
-    if len(luminance) != 2 or abs(luminance[0] - luminance[1]) < 20:
+    if len(luminance) != 2:
+        return 0.0
+    # 明暗両キャラ指定なのに両者とも暗い/明るいコマ（実機コマ5型）。
+    # 輝度差が小さいため従来は入れ替わり判定をすり抜けていた。
+    if max(luminance) < 110 or min(luminance) > 170:
+        return 35.0
+    if abs(luminance[0] - luminance[1]) < 20:
         return 0.0
     gray = image.convert("L")
     extents = [_hair_extent(gray, box) for box in boxes]
