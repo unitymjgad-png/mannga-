@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .lettering import (
     PAGE_SIZE,
+    bubble_metrics,
     dedupe_dialogues,
     detect_face_boxes,
     draw_dialogue,
@@ -277,6 +278,113 @@ def reshape_frames(frames: List[PanelFrame], panels: List[Dict]) -> List[PanelFr
     return [frame for frame in result if frame is not None]
 
 
+PROPOSAL_LABELS = {
+    "A": "標準",
+    "B": "セリフ優先",
+    "C": "見せ場優先",
+}
+
+
+def recommended_proposal(panels: List[Dict]) -> str:
+    """未選択時の既定案。長文セリフがあればセリフ優先（B）、なければ標準（A）。
+
+    設計書は未選択時Aだが、現行の生成・合成はreshape込み（B相当）が
+    既定のため、長文ページで既定をAへ落とすと吹き出しが痩せる。
+    長文の有無で既定を切り替えて現行挙動を保つ。
+    """
+    chars = [dialogue_text_length(panel) for panel in panels]
+    return "B" if chars and max(chars) >= 36 else "A"
+
+
+def _reading_order_score(frames: List[PanelFrame]) -> float:
+    """読み順（右上→左下）とコマ順が一致する割合を百分率で返す。"""
+    pairs = correct = 0
+    for i in range(len(frames)):
+        for j in range(i + 1, len(frames)):
+            a, b = frames[i], frames[j]
+            pairs += 1
+            same_row = abs(a.y - b.y) < min(a.height, b.height) / 2
+            if same_row:
+                correct += 1 if a.x > b.x else 0
+            else:
+                correct += 1 if a.y < b.y else 0
+    return round(100.0 * correct / pairs, 1) if pairs else 100.0
+
+
+def proposal_metrics(frames: List[PanelFrame], panels: List[Dict]) -> Dict:
+    """案の指標。顔被りは生成前で顔位置未定のため不明と明記する。"""
+    occupancies = []
+    fonts = []
+    overcrowded = 0
+    for frame, panel in zip(frames, panels):
+        dialogues = panel.get("dialogue") or panel.get("draft_dialogue") or []
+        metrics = bubble_metrics(
+            [d for d in dialogues if isinstance(d, dict)],
+            frame.width, frame.height)
+        occupancies.append(metrics["occupancy"])
+        if metrics["min_font_size"] is not None:
+            fonts.append(metrics["min_font_size"])
+        if metrics["overcrowded"]:
+            overcrowded += 1
+    return {
+        "max_occupancy": max(occupancies) if occupancies else 0.0,
+        "min_font_size": min(fonts) if fonts else None,
+        "overcrowded_panels": overcrowded,
+        "reading_order_score": _reading_order_score(frames),
+        "face_cover": "unknown",
+    }
+
+
+def frames_for_proposal(
+    panels: List[Dict], template_id: str = "", proposal: str = ""
+) -> List[PanelFrame]:
+    """レイアウト案A/B/Cのコマ枠を返す（layout-balloon-design.md段階5）。
+
+    A標準: 重要度加重のみ。Bセリフ優先: 形変更（61字以上全幅1段・
+    36字以上縦型寄せ）＋重要度加重。C見せ場優先: 最重要コマを最大化し
+    他を圧縮（セリフは吹き出し分割で吸収する前提）。
+    """
+    template_id = choose_template(len(panels), template_id)
+    base = list(TEMPLATES[template_id][:len(panels)])
+    proposal = proposal if proposal in PROPOSAL_LABELS else recommended_proposal(panels)
+    if proposal == "A":
+        return weighted_frames(base, panels)
+    if proposal == "B":
+        return weighted_frames(reshape_frames(base, panels), panels)
+    # C: 最重要コマだけ large、他は small にして加重配分する。
+    # セリフ量の加重は見せ場を痩せさせるため外す。
+    importances = [panel_importance(panel) for panel in panels]
+    featured = max(range(len(panels)), key=lambda i: importances[i]) if panels else -1
+    copies = []
+    for index, panel in enumerate(panels):
+        copy = dict(panel)
+        copy["size"] = "large" if index == featured else "small"
+        copy["dialogue"] = []
+        copy["draft_dialogue"] = []
+        copies.append(copy)
+    return weighted_frames(base, copies)
+
+
+def layout_proposals(panels: List[Dict], template_id: str = "") -> List[Dict]:
+    """3案のフレーム座標と指標を返す。生成前（ネーム確認）で選ぶ。"""
+    template_id = choose_template(len(panels), template_id)
+    recommended = recommended_proposal(panels)
+    proposals = []
+    for proposal_id, label in PROPOSAL_LABELS.items():
+        frames = frames_for_proposal(panels, template_id, proposal_id)
+        proposals.append({
+            "id": proposal_id,
+            "label": label,
+            "recommended": proposal_id == recommended,
+            "frames": [
+                {"x": f.x, "y": f.y, "width": f.width, "height": f.height}
+                for f in frames
+            ],
+            "metrics": proposal_metrics(frames, panels),
+        })
+    return proposals
+
+
 def _frame_box(frame: PanelFrame) -> Tuple[int, int, int, int]:
     return (frame.x, frame.y, frame.x + frame.width, frame.y + frame.height)
 
@@ -527,12 +635,16 @@ def render_placeholder_page(
     scenario: Dict,
     template_id: str,
     output_path: Path,
+    proposal: str = "",
 ) -> str:
     panels = scenario["pages"][0]["panels"] if scenario.get("pages") else []
     template_id = choose_template(len(panels), template_id)
-    frames = TEMPLATES[template_id]
-    if template_id.startswith("dynamic-"):
-        frames = weighted_frames(reshape_frames(frames, panels), panels)
+    if proposal in PROPOSAL_LABELS:
+        frames = frames_for_proposal(panels, template_id, proposal)
+    else:
+        frames = TEMPLATES[template_id]
+        if template_id.startswith("dynamic-"):
+            frames = weighted_frames(reshape_frames(frames, panels), panels)
     image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
     _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
@@ -574,12 +686,16 @@ def render_generated_page(
     template_id: str,
     panel_images: List[Dict],
     output_path: Path,
+    proposal: str = "",
 ) -> str:
     panels = scenario["pages"][0]["panels"] if scenario.get("pages") else []
     template_id = choose_template(len(panels), template_id)
-    frames = TEMPLATES[template_id]
-    if template_id.startswith("dynamic-"):
-        frames = weighted_frames(reshape_frames(frames, panels), panels)
+    if proposal in PROPOSAL_LABELS:
+        frames = frames_for_proposal(panels, template_id, proposal)
+    else:
+        frames = TEMPLATES[template_id]
+        if template_id.startswith("dynamic-"):
+            frames = weighted_frames(reshape_frames(frames, panels), panels)
     image = Image.new("RGBA", PAGE_SIZE, "#f7f2e8")
     _draw_page_title(image, scenario)
     draw = ImageDraw.Draw(image)
