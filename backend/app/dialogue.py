@@ -39,6 +39,94 @@ def _available_space(face_boxes: List[Tuple[float, float, float, float]]) -> Lis
     return regions
 
 
+def _salvage_dialogue_items(parsed) -> List[dict]:
+    """VLM清書結果の形式ゆれを救済してセリフ項目リストにする。
+
+    実機で「清書結果のセリフ形式が正しくありません」が生成ジョブ
+    全体を失敗させていた（コマ画像は保存済みなのに失敗表示）。
+    配列そのもの・単一オブジェクト・未知のbubble値・空text項目など
+    よくあるゆれは落とさず整え、使える項目だけ返す。
+    """
+    if isinstance(parsed, list):
+        items = parsed
+    elif isinstance(parsed, dict):
+        dialogue = parsed.get("dialogue")
+        if isinstance(dialogue, list):
+            items = dialogue
+        elif isinstance(dialogue, dict):
+            items = [dialogue]
+        elif isinstance(parsed.get("text"), str):
+            items = [parsed]
+        else:
+            items = []
+    else:
+        items = []
+    salvaged = []
+    for item in items:
+        if isinstance(item, str):
+            item = {"speaker": "", "text": item, "bubble": "normal"}
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        speaker = item.get("speaker", "")
+        if not isinstance(speaker, str):
+            speaker = str(speaker)
+        bubble = item.get("bubble", "normal")
+        if bubble not in BUBBLE_TYPES:
+            bubble = "normal"
+        salvaged.append(
+            {"speaker": speaker, "text": text.strip(), "bubble": bubble}
+        )
+    return salvaged
+
+
+def _validated_dialogue(parsed, panel: Dict) -> List[dict]:
+    """救済した項目をト書き除外・長文分割して確定セリフにする。"""
+    validated = []
+    for item in _salvage_dialogue_items(parsed):
+        text = item["text"]
+        # ト書き混入（感情・動作ラベル単独）は吹き出しに
+        # 出さない。無言の間として落とす。
+        if is_stage_direction_dialogue(text, panel):
+            continue
+        # 20字超は全体を失敗させず、句読点で2吹き出しに割る
+        chunks = [text]
+        if len(text) > MAX_DIALOGUE_LENGTH:
+            cut = max(text.rfind(mark, 0, MAX_DIALOGUE_LENGTH + 1)
+                      for mark in "、。！？…")
+            if cut >= 4:
+                chunks = [text[:cut + 1], text[cut + 1:]]
+            else:
+                chunks = [text[:MAX_DIALOGUE_LENGTH],
+                          text[MAX_DIALOGUE_LENGTH:]]
+            chunks = [c for c in chunks if c.strip()]
+        for chunk in chunks:
+            validated.append(
+                Dialogue(
+                    speaker=item["speaker"],
+                    text=chunk,
+                    bubble=item["bubble"],
+                ).dict()
+            )
+    return validated
+
+
+def _keep_draft_dialogue(panel: Dict) -> None:
+    """清書できなかったコマは仮セリフを確定セリフとして残す。
+
+    dialogueが空のままページ合成すると吹き出し自体が消えるため、
+    仮セリフ（draft_dialogue）を救済パーサで整えて入れる。
+    既に確定セリフがある場合は上書きしない。
+    """
+    if panel.get("dialogue"):
+        return
+    panel["dialogue"] = _validated_dialogue(
+        {"dialogue": panel.get("draft_dialogue", [])}, panel
+    )
+
+
 def rewrite_dialogue(
     scenario: Dict,
     panel_images: List[Dict],
@@ -92,9 +180,10 @@ def rewrite_dialogue(
                 image_record = image_by_number.get(panel_no)
                 image_path = Path(image_record["image_path"]) if image_record else None
                 if image_path is None or not image_path.is_file():
-                    raise DialogueRewriteError(
-                        "コマ{}の生成画像が見つかりません".format(panel_no)
-                    )
+                    # 画像がないコマだけ仮セリフのまま残し、全体は止めない。
+                    _keep_draft_dialogue(panel)
+                    skipped.append(panel_no)
+                    continue
 
                 with Image.open(image_path) as source:
                     image = source.convert("RGB")
@@ -136,71 +225,34 @@ def rewrite_dialogue(
                     + json.dumps(target_context, ensure_ascii=False)
                 )
                 model_used = True
-                response = requests.post(
-                    ollama_url.rstrip("/") + "/api/generate",
-                    json={
-                        "model": model,
-                        "prompt": prompt,
-                        "images": [encoded],
-                        "stream": False,
-                        "format": "json",
-                        "keep_alive": "10m",
-                        "options": {"temperature": 0.3},
-                    },
-                    timeout=timeout,
-                )
-                response.raise_for_status()
-                body = response.json()
-                if not isinstance(body, dict):
-                    raise DialogueRewriteError("Qwen2.5-VLの応答形式が正しくありません")
                 try:
-                    parsed = clean_json(body.get("response", ""))
-                except (json.JSONDecodeError, ValueError) as error:
-                    raise DialogueRewriteError(
-                        "Qwen2.5-VLの清書結果が正しいJSONではありません: {}".format(error)
-                    ) from error
-                if not isinstance(parsed, dict):
-                    raise DialogueRewriteError(
-                        "Qwen2.5-VLの清書結果がオブジェクトではありません"
+                    response = requests.post(
+                        ollama_url.rstrip("/") + "/api/generate",
+                        json={
+                            "model": model,
+                            "prompt": prompt,
+                            "images": [encoded],
+                            "stream": False,
+                            "format": "json",
+                            "keep_alive": "10m",
+                            "options": {"temperature": 0.3},
+                        },
+                        timeout=timeout,
                     )
-                dialogue = parsed.get("dialogue")
-                if not isinstance(dialogue, list):
-                    raise DialogueRewriteError("清書結果のdialogueが配列ではありません")
-                validated = []
-                for item in dialogue:
-                    if (
-                        not isinstance(item, dict)
-                        or not isinstance(item.get("speaker", ""), str)
-                        or not isinstance(item.get("text"), str)
-                        or not item["text"].strip()
-                        or not isinstance(item.get("bubble", "normal"), str)
-                        or item.get("bubble", "normal") not in BUBBLE_TYPES
-                    ):
-                        raise DialogueRewriteError("清書結果のセリフ形式が正しくありません")
-                    text = item["text"].strip()
-                    # ト書き混入（感情・動作ラベル単独）は吹き出しに
-                    # 出さない。無言の間として落とす。
-                    if is_stage_direction_dialogue(text, panel):
-                        continue
-                    # 20字超は全体を失敗させず、句読点で2吹き出しに割る
-                    chunks = [text]
-                    if len(text) > MAX_DIALOGUE_LENGTH:
-                        cut = max(text.rfind(mark, 0, MAX_DIALOGUE_LENGTH + 1)
-                                  for mark in "、。！？…")
-                        if cut >= 4:
-                            chunks = [text[:cut + 1], text[cut + 1:]]
-                        else:
-                            chunks = [text[:MAX_DIALOGUE_LENGTH],
-                                      text[MAX_DIALOGUE_LENGTH:]]
-                        chunks = [c for c in chunks if c.strip()]
-                    for chunk in chunks:
-                        validated.append(
-                            Dialogue(
-                                speaker=item.get("speaker", ""),
-                                text=chunk,
-                                bubble=item.get("bubble", "normal"),
-                            ).dict()
+                    response.raise_for_status()
+                    body = response.json()
+                    if not isinstance(body, dict):
+                        raise DialogueRewriteError(
+                            "Qwen2.5-VLの応答形式が正しくありません"
                         )
+                    parsed = clean_json(body.get("response", ""))
+                    validated = _validated_dialogue(parsed, panel)
+                except Exception:
+                    # 1コマの清書失敗（形式ゆれ・接続断）で生成全体を
+                    # 失敗にしない。そのコマは仮セリフのまま残す。
+                    _keep_draft_dialogue(panel)
+                    skipped.append(panel_no)
+                    continue
                 panel["dialogue"] = validated
                 panel["dialogue_manual"] = False
                 page_context[local_no - 1]["final_dialogue"] = validated
