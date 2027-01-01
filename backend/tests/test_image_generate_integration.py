@@ -836,9 +836,11 @@ def test_lora_triggers_injected_into_panel_prompt(monkeypatch):
     prompt = image_generate.build_panel_prompt(panel, "final", bible)
     assert "chrharuki123" in prompt
     assert "chraoi456" in prompt
-    # トリガーは各キャラの性別・髪タグの直前に置く（結び付けのため）
-    assert prompt.index("chrharuki123") < prompt.index("1boy")
-    assert prompt.index("chraoi456") < prompt.index("1girl")
+    # 人数句の性別タグがプロンプト先頭に出る（トリガー先頭でも拾う）
+    assert prompt.startswith("1boy and 1girl")
+    # トリガーは各キャラの固定ブロック内の性別・髪タグの直前に置く
+    assert "chrharuki123, 1boy" in prompt
+    assert "chraoi456, 1girl" in prompt
     monkeypatch.delenv("MANGA_LORA_TRIGGERS")
     plain = image_generate.build_panel_prompt(panel, "final", bible)
     assert "chrharuki123" not in plain
