@@ -72,7 +72,9 @@ TEMPLATES: Dict[str, List[PanelFrame]] = {
     **_read_dynamic_templates(),
 }
 
-BREAKOUT_SCALE = 1.2
+BREAKOUT_SCALE = 1.08
+# はみ出しが上のコマを覆いすぎないよう、上方向のはみ出し上限（px）
+BREAKOUT_TOP_OVERFLOW = 48
 PAGE_MARGIN = 40
 
 
@@ -737,7 +739,10 @@ def render_generated_page(
                         target,
                         (
                             frame.x + (frame.width - target.width) // 2,
-                            frame.y + (frame.height - target.height) // 2,
+                            max(
+                                frame.y - BREAKOUT_TOP_OVERFLOW,
+                                frame.y + (frame.height - target.height) // 2,
+                            ),
                         ),
                         True,
                         None,
@@ -774,7 +779,11 @@ def render_generated_page(
                 image.paste(fitted, position, fitted if fitted.mode == "RGBA" else None)
 
         draw = ImageDraw.Draw(image)
-        seen_dialogue = set()
+        # 重複除去は同一コマ内と直前コマまでに限る。ページ全体で除くと
+        # 山場で名前を呼び直す等の意図的な繰り返しまで消え、最終コマの
+        # 吹き出しが消失した（2027-01-01 2ページ検証）。
+        prev_panel_texts = set()
+        prev_sfx = ""
         prev_bubble_center = None
         for panel, frame, face_boxes in dialogue_tasks:
             # 輝度判定用に吹き出しを描く前のコマ画像を切り取る
@@ -784,7 +793,8 @@ def render_generated_page(
             occupied = draw_dialogue(
                 draw,
                 (frame.x, frame.y, frame.width, frame.height),
-                dedupe_dialogues(panel.get("dialogue", []), seen_dialogue),
+                dedupe_dialogues(panel.get("dialogue", []),
+                                 set(prev_panel_texts)),
                 face_boxes,
                 panel.get("characters", []),
                 panel_background=panel_background,
@@ -794,13 +804,25 @@ def render_generated_page(
                 last = occupied[-1]
                 prev_bubble_center = ((last[0] + last[2]) // 2,
                                       (last[1] + last[3]) // 2)
+            # 同じオノマトペが連続コマに並ぶと単調になるため直前と
+            # 同じものは描かない（手動位置指定がある場合は残す）。
+            sfx_text = str(panel.get("sfx", "") or "")
+            if (sfx_text and sfx_text == prev_sfx
+                    and panel.get("sfx_x") is None):
+                sfx_text = ""
             draw_sfx(
                 draw,
                 (frame.x, frame.y, frame.width, frame.height),
-                panel.get("sfx", ""),
+                sfx_text,
                 (panel.get("sfx_x"), panel.get("sfx_y")),
                 avoid_boxes=list(face_boxes) + list(occupied or []),
             )
+            prev_panel_texts = {
+                str(item.get("text", "") or "").strip()
+                for item in panel.get("dialogue", [])
+                if isinstance(item, dict)
+            }
+            prev_sfx = str(panel.get("sfx", "") or "")
     finally:
         if session is not None:
             del session
