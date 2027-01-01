@@ -607,17 +607,26 @@ def translate_work_for_images(
     return translated_work
 
 
+def _block_gender(block: str) -> str:
+    # 固定ブロック先頭はLoRAトリガーの場合があるため、全セグメントから探す。
+    # 先頭だけ見ると人数句へ性別タグが出ず、性別は構図句の後ろに埋もれる。
+    for segment in str(block or "").split(","):
+        tag = segment.strip()
+        if tag in ("1boy", "1girl"):
+            return tag
+    return ""
+
+
 def _character_count_phrase(panel: dict, fixed_blocks=None) -> str:
     count = len([c for c in (panel.get("characters") or []) if str(c).strip()])
     if count == 1:
         # 単独コマは性別タグを人数句にも入れて前方で固定する。
-        tags = [b.split(",")[0].strip() for b in (fixed_blocks or [])]
-        gender = next((t for t in tags if t in ("1boy", "1girl")), "")
+        gender = next((_block_gender(b) for b in (fixed_blocks or [])
+                       if _block_gender(b)), "")
         return "solo, {}".format(gender) if gender else "solo"
     if count == 2:
         # Illustrious系は "1boy and 1girl, couple" 形式が人数を守りやすい。
-        tags = [b.split(",")[0].strip() for b in (fixed_blocks or [])]
-        genders = [t for t in tags if t in ("1boy", "1girl")]
+        genders = [g for g in (_block_gender(b) for b in (fixed_blocks or [])) if g]
         if len(genders) == 2:
             return "{} and {}, couple, two people only".format(*genders)
         return "two people only"
