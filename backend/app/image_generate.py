@@ -1041,6 +1041,13 @@ def hair_tone_penalty(image, boxes, prompt: str = ""):
     # コマで両者とも暗髪だと平均では薄まり、候補間の差が出なかった）。
     average = sum(pairs) / len(pairs)
     penalty = min(40.0, (average + max(pairs)) / 2.0 / 2.5)
+    # 明暗両キャラのコマで両者とも中間グレーに寄ると、目標との差は
+    # 中程度でも明暗の区別が消える（2ページ目で男性の髪が灰色化）。
+    # 観測した髪輝度の開きが小さい候補へ追加減点する。
+    if len(set(tones)) > 1 and len(observed) > 1:
+        spread = max(observed) - min(observed)
+        if spread < 60:
+            penalty = min(50.0, penalty + (60 - spread) / 4.0)
     return penalty, [band[1] for band in means]
 
 
