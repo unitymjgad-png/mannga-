@@ -1082,3 +1082,40 @@ def audit_wavy_collapse(image) -> list:
         "code": "wavy_collapse",
         "message": "波状に崩壊して顔が描かれていない疑いがあります（再生成推奨）",
     }]
+
+
+def audit_stripe_collapse(image) -> list:
+    """横縞崩壊（画面全体が細かい横縞で埋まる）の幾何判定。
+
+    実機コマ2は候補98.4点で採用されたが、背景全体が横縞だった
+    （波状監査は左右対称型でないため不発）。実候補30枚で校正:
+    横縞崩壊は行方向エッジ密度61.9・行平均ジャンプ率0.76で、
+    他29枚はエッジ密度32.3以下・ジャンプ率0.43以下。
+    横長コマの流れる髪はエッジ密度が高くなるため、両条件を要求する。
+    """
+    try:
+        gray = image.convert("L").resize((256, 144))
+    except Exception:
+        return []
+    pixels = list(gray.getdata())
+    width, height = 256, 144
+    horizontal_edge = sum(
+        abs(pixels[y * width + x] - pixels[(y - 1) * width + x])
+        for y in range(1, height) for x in range(width)
+    ) / ((height - 1) * width)
+    if horizontal_edge <= 45:
+        return []
+    row_means = [
+        sum(pixels[y * width:(y + 1) * width]) / width
+        for y in range(height)
+    ]
+    jump_ratio = sum(
+        1 for prev, cur in zip(row_means, row_means[1:])
+        if abs(cur - prev) > 8
+    ) / (height - 1)
+    if jump_ratio <= 0.55:
+        return []
+    return [{
+        "code": "stripe_collapse",
+        "message": "画面全体が横縞状に崩壊している疑いがあります（再生成推奨）",
+    }]
