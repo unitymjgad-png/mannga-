@@ -983,6 +983,8 @@ CANDIDATE_AUDIT_PENALTIES = {
     "tiny_face": 40,
     "wavy_collapse": 50,
     "stripe_collapse": 50,
+    "oversized_face": 40,
+    "hair_mass": 40,
 }
 
 
@@ -1227,6 +1229,10 @@ def score_candidate_image(image, expected_count: int = 0,
                 lettering.audit_face_cropped(boxes, width, height, composition),
                 lettering.audit_tiny_face(
                     boxes, expected_count, width, height, composition),
+                lettering.audit_oversized_face(
+                    boxes, expected_count, width, height, composition),
+                lettering.audit_hair_mass(
+                    image, boxes, width, height, composition),
             ):
                 warnings.extend(audit)
             if expected_count > 0:
