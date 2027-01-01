@@ -316,7 +316,31 @@ def _bright_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
     if panel_mask is not None:
         # ページ余白やコマ外の背景を明るい髪と誤認しない。
         bright &= panel_mask
-    return _drop_background_components(bright, faces)
+    bright = _drop_background_components(bright, faces)
+    return _drop_smooth_background(a, bright)
+
+
+def _drop_smooth_background(a, mask):
+    """線画の少ない大きな明るい塊（背景のハロー）を落とす。
+
+    楕円ゾーン内の灰色背景が明るい髪として桃色化し、頭の周りに
+    ハロー状に残った（実機ページ59）。実候補校正: ハロー塊は
+    面積11,742/21,522pxで暗線隣接率0.079/0.047、本物の明髪塊は
+    隣接率0.115以上が大半。面積4,000px超かつ隣接率（輝度140未満、2px以内）0.12未満を落とす。
+    """
+    lum = a.mean(axis=2)
+    dark = lum < 140
+    adjacent = np.zeros_like(dark)
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                   (2, 0), (-2, 0), (0, 2), (0, -2)):
+        adjacent |= np.roll(np.roll(dark, dy, axis=0), dx, axis=1)
+    keep = np.zeros_like(mask)
+    for x0, y0, x1, y1, area in _white_components(mask, min_area=40):
+        block = mask[y0:y1, x0:x1]
+        if area > 4000 and adjacent[y0:y1, x0:x1][block].mean() < 0.12:
+            continue
+        keep[y0:y1, x0:x1] |= block
+    return keep
 
 
 def _drop_background_components(mask, faces, area_ratio=0.18,
