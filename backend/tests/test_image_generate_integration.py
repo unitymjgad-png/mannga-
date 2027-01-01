@@ -875,3 +875,16 @@ def test_hair_swap_penalty_both_dark():
     assert hair_swap_penalty(dark, boxes, prompt) >= 35
     light = Image.new("RGB", (400, 300), (240, 240, 240))
     assert hair_swap_penalty(light, boxes, prompt) >= 35
+
+
+def test_hair_tone_penalty_punishes_gray_pair():
+    from PIL import Image
+    from backend.app.image_generate import hair_tone_penalty
+    boxes = [(60, 60, 140, 140), (260, 60, 340, 140)]
+    prompt = "white long hair, black hair"
+    gray = Image.new("RGB", (400, 200), (128, 128, 128))
+    contrast = Image.new("RGB", (400, 200), (230, 230, 230))
+    from PIL import ImageDraw
+    ImageDraw.Draw(contrast).rectangle([200, 0, 400, 200], fill=(20, 20, 20))
+    assert hair_tone_penalty(gray, boxes, prompt)[0] > \
+        hair_tone_penalty(contrast, boxes, prompt)[0] + 10
