@@ -205,9 +205,29 @@ def build_character_block(design):
     # Illustrious系は人数・性別タグが効く。設計文の服装キーワードから推定し、
     # 曖昧な場合は付けない（誤った性別固定を避ける）。
     lowered = (body + " " + str(design.get("must_keep") or "")).lower()
-    if any(k in lowered for k in ("skirt", "dress", "pumps", "ribbon", "blouse")):
+    # 服装だけだとセーター等の男性に性別タグが付かず、単独コマで
+    # 女性化した（実機コマ1）。性別語・代名詞・日本語の性別表現も見る。
+    female_keys = ("skirt", "dress", "pumps", "ribbon", "blouse",
+                   "1girl", "girl", "woman", "female", "she ", "her ",
+                   "女性", "少女", "彼女", "女の子")
+    male_keys = ("pants", "suit", "blazer", "trousers",
+                 "1boy", "boy", "man", "male", "he ", "his ",
+                 "男性", "少年", "彼", "男の子")
+    # "woman" が "man" を含むため英単語は単語境界で数える。
+    def _hits(keys):
+        total = 0
+        for k in keys:
+            if k.isascii():
+                total += bool(re.search(r"\b" + re.escape(k.strip()) + r"\b",
+                                        lowered))
+            else:
+                total += k in lowered
+        return total
+    female_hits = _hits(female_keys)
+    male_hits = _hits(male_keys)
+    if female_hits > male_hits:
         parts.append("1girl")
-    elif any(k in lowered for k in ("pants", "suit", "blazer", "trousers")):
+    elif male_hits > female_hits:
         parts.append("1boy")
     if name:
         parts.append(name)
@@ -296,6 +316,14 @@ def panel_prompt_blocks(panel, bible):
         opposite = _OPPOSITE_HAIR_NEGATIVE.get(next(iter(tones)))
         if opposite:
             negative.append(opposite)
+    # 単独コマは逆性別を名指しで止める（設定画と同じ対策）。
+    # 2人コマでは互いに打ち消し合うため入れない。
+    if len(cast) == 1:
+        block = cast[0].get("prompt_block") or ""
+        if block.startswith("1girl"):
+            negative.append("1boy, male, man, masculine")
+        elif block.startswith("1boy"):
+            negative.append("1girl, female, woman, dress, skirt")
     return {
         "cast": [b["name"] for b in cast],
         "positive_blocks": positive,
