@@ -541,7 +541,7 @@ def rewrite_work_dialogue(
     def run_rewrite():
         database.update_job(job["id"], "running", 10)
         try:
-            scenario, _, _ = rewrite_dialogue(
+            scenario, _, dialogue_skipped = rewrite_dialogue(
                 work["scenario_json"],
                 list(database.list_panels(work_id)),
                 OLLAMA_URL,
@@ -550,7 +550,11 @@ def rewrite_work_dialogue(
             )
             database.update_work_scenario(work_id, scenario)
             _render_saved_work_page(work_id, scenario, request.page_no)
-            database.update_job(job["id"], "done", 100)
+            note = (
+                "清書できなかったコマ{}は仮セリフのままです".format(dialogue_skipped)
+                if dialogue_skipped else None
+            )
+            database.update_job(job["id"], "done", 100, note)
         except Exception as error:
             database.update_job(job["id"], "failed", 100, str(error))
 
@@ -631,14 +635,25 @@ def _queue_panel_image_generation(
             character_designs = generation_result.get("character_designs", [])
             if character_designs:
                 scenario["character_designs"] = character_designs
+            dialogue_note = None
             if stage == "final":
-                scenario, _, _ = rewrite_dialogue(
-                    scenario,
-                    list(database.list_panels(work_id)),
-                    OLLAMA_URL,
-                    os.getenv("VLM_MODEL", "qwen2.5vl:7b"),
-                    [panel["panel_no"] for panel in generated],
-                )
+                try:
+                    scenario, _, dialogue_skipped = rewrite_dialogue(
+                        scenario,
+                        list(database.list_panels(work_id)),
+                        OLLAMA_URL,
+                        os.getenv("VLM_MODEL", "qwen2.5vl:7b"),
+                        [panel["panel_no"] for panel in generated],
+                    )
+                    if dialogue_skipped:
+                        dialogue_note = (
+                            "セリフ清書できなかったコマ{}は仮セリフのままです"
+                            .format(dialogue_skipped)
+                        )
+                except Exception as error:
+                    # コマ画像は保存済み。清書失敗で生成ジョブ全体を
+                    # 失敗表示にせず、仮セリフでページ合成まで進める。
+                    dialogue_note = "セリフ清書に失敗し仮セリフのままです: {}".format(error)
                 database.update_work_scenario(work_id, scenario)
             database.update_job(job["id"], "running", 95)
             page_numbers = (
@@ -658,7 +673,7 @@ def _queue_panel_image_generation(
             )
             for page_no in page_numbers:
                 _render_saved_work_page(work_id, scenario, page_no)
-            database.update_job(job["id"], "done", 100)
+            database.update_job(job["id"], "done", 100, dialogue_note)
         except Exception as error:
             database.update_job(job["id"], "failed", 100, str(error))
         finally:
@@ -922,13 +937,18 @@ def evaluate_and_repair(work_id: str, request: EvaluationRequest):
                     work["scenario_json"]["character_designs"] = repair_result[
                         "character_designs"
                     ]
-                work["scenario_json"], _, _ = rewrite_dialogue(
-                    work["scenario_json"],
-                    list(database.list_panels(work_id)),
-                    OLLAMA_URL,
-                    vlm_model,
-                    target_panel_numbers,
-                )
+                try:
+                    work["scenario_json"], _, _ = rewrite_dialogue(
+                        work["scenario_json"],
+                        list(database.list_panels(work_id)),
+                        OLLAMA_URL,
+                        vlm_model,
+                        target_panel_numbers,
+                    )
+                except Exception:
+                    # 修正コマは保存済み。清書失敗で修正全体を
+                    # 失敗にせず仮セリフのまま再合成する。
+                    pass
                 database.update_work_scenario(work_id, work["scenario_json"])
                 _render_saved_work_page(work_id, work["scenario_json"], request.page_no)
             except Exception as error:
