@@ -138,6 +138,7 @@ class WorkUpdate(BaseModel):
 class LayoutRequest(BaseModel):
     template_id: str = ""
     page_no: int = 1
+    proposal: str = ""
 
 
 class DialogueRewriteRequest(BaseModel):
