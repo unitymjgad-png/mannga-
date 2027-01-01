@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 # name -> (hair, eyes) presets offered in the UI
 PRESETS: dict[str, tuple[str, str]] = {
@@ -244,14 +244,31 @@ def detect_faces(image: Image.Image) -> list[Rect]:
 
 
 # ---------------------------------------------------------------- recolor
-def _zones(shape, faces):
+def _hair_zone(shape, faces, top_center=0.30, top_radius=0.34):
+    """髪ゾーン（楕円の頭頂部＋内縁が斜めに細る側帯）。
+
+    旧矩形ゾーン（上58%全幅＋側帯）は水平・垂直の直線で切れるため、
+    染まりの境目が矩形状に残った（実機ページ55・57）。頭頂部は楕円、
+    側帯の内縁は下へ行くほど外へ寄せ、境目を頭の輪郭に沿わせる。
+    """
     zone = np.zeros(shape, bool)
+    for f in faces:
+        if f.width <= 0 or f.height <= 0:
+            continue
+        ys, xs = np.mgrid[f.y0:f.y1, f.x0:f.x1]
+        u = (xs - (f.x0 + f.x1) / 2) / max(f.width / 2, 1)
+        v = (ys - f.y0) / max(f.height, 1)
+        top = u ** 2 + ((v - top_center) / top_radius) ** 2 <= 1.0
+        inner = 0.60 + 0.28 * np.clip(v - 0.35, 0, None)
+        sides = (np.abs(u) >= inner) & (v >= 0.18) & (v <= 0.92)
+        zone[f.y0:f.y1, f.x0:f.x1] |= top | sides
+    return zone
+
+
+def _zones(shape, faces):
+    zone = _hair_zone(shape, faces)
     eye_zone = np.zeros(shape, bool)
     for f in faces:
-        zone[f.y0:f.y0 + int(f.height * 0.58), f.x0:f.x1] = True
-        sw = int(f.width * 0.18)
-        zone[f.y0:f.y0 + int(f.height * 0.88), f.x0:f.x0 + sw] = True
-        zone[f.y0:f.y0 + int(f.height * 0.88), f.x1 - sw:f.x1] = True
         eye_zone[f.y0 + int(f.height * 0.34):f.y0 + int(f.height * 0.62),
                  f.x0 + int(f.width * 0.12):f.x1 - int(f.width * 0.12)] = True
     return zone, eye_zone
@@ -293,12 +310,7 @@ def _bright_hair(a, editable, faces, panel_mask=None) -> np.ndarray:
     """
     r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
     lum = 0.299 * r + 0.587 * g + 0.114 * b
-    zone = np.zeros(a.shape[:2], bool)
-    for f in faces:
-        zone[f.y0:f.y0 + int(f.height * 0.42), f.x0:f.x1] = True
-        sw = int(f.width * 0.18)
-        zone[f.y0:f.y0 + int(f.height * 0.88), f.x0:f.x0 + sw] = True
-        zone[f.y0:f.y0 + int(f.height * 0.88), f.x1 - sw:f.x1] = True
+    zone = _hair_zone(a.shape[:2], faces, top_center=0.22, top_radius=0.26)
     bright = (editable & zone & (_sat(a) <= 0.22) & (lum >= 135)
               & (lum < 248) & ~_skin_mask(a, faces))
     if panel_mask is not None:
@@ -447,33 +459,63 @@ def _face_masks(mask, faces):
     return out
 
 
-def _apply_normalized(a, mask, faces, target, strength, rank_weight=0.7):
+def _feather_alpha(mask, faces, protect=None):
+    """マスク縁のアルファ（内側1.0、外へ数pxで0）。境目の直線を消す。"""
+    if not mask.any():
+        return np.zeros(mask.shape, np.float32)
+    dims = [min(f.width, f.height) for f in faces] or [100]
+    radius = max(1.0, min(dims) * 0.012)
+    img = Image.fromarray((mask * 255).astype(np.uint8))
+    blurred = np.asarray(
+        img.filter(ImageFilter.GaussianBlur(radius))).astype(np.float32) / 255
+    alpha = np.clip((blurred - 0.05) / 0.8, 0, 1)
+    if protect is not None:
+        alpha = np.where(protect, 0, alpha)
+    return alpha
+
+
+def _apply_normalized(a, mask, faces, target, strength, rank_weight=0.7,
+                      alpha=None, stats_mask=None):
     """指定色の色相・彩度を固定し、明度分布を顔ごとに正規化して適用。"""
     out = a.copy()
     if not mask.any():
         return out
     ht, st, vt = colorsys.rgb_to_hsv(*(c / 255 for c in target))
-    pooled = a[mask].max(axis=1) / 255.0
+    # 縁ぼかしで広げた適用範囲の背景・肌ピクセルは、明度正規化の
+    # 統計に入れない（入れると髪本体の仕上がりが暗く寄る）。
+    stats = mask if stats_mask is None else stats_mask
+    pooled = a[stats].max(axis=1) / 255.0
     pool_lo, pool_hi = np.percentile(pooled, [5, 95])
-    for group in _face_masks(mask, faces):
+    stats_groups = _face_masks(stats, faces)
+    for group, stats_group in zip(_face_masks(mask, faces), stats_groups):
         if not group.any():
             continue
         px = a[group] / 255.0
         mx = px.max(axis=1)
-        lo, hi = (np.percentile(mx, [5, 95]) if group.sum() >= 30
-                  else (pool_lo, pool_hi))
+        stats_mx = (a[stats_group].max(axis=1) / 255.0
+                    if stats_group.any() else pooled)
+        lo, hi = (np.percentile(stats_mx, [5, 95])
+                  if len(stats_mx) >= 30 else (pool_lo, pool_hi))
         t = (np.full_like(mx, 0.5) if hi - lo < 0.05
              else np.clip((mx - lo) / (hi - lo), 0, 1) ** 0.92)
-        order = np.argsort(np.argsort(mx))
-        rank_t = order / max(len(mx) - 1, 1)
+        # 同値ピクセルは順位の中央に置く（ベタ塗りの黒髪が全部
+        # 最下位になって暗く沈むのを防ぐ）。
+        sorted_stats = np.sort(stats_mx)
+        rank_t = ((np.searchsorted(sorted_stats, mx, side="left")
+                   + np.searchsorted(sorted_stats, mx, side="right"))
+                  / 2 / max(len(stats_mx), 1))
         t = rank_weight * rank_t + (1 - rank_weight) * t
         v_new = np.clip(vt * (0.28 + 0.85 * t), 0.02, 1.0)
         v_new = np.maximum(v_new, 0.03 + 0.10 * t)
         s_new = np.full_like(mx, st)
         s_new = s_new * (1 - 0.30 * np.clip((t - 0.90) / 0.10, 0, 1))
         new = _hsv_rgb_single_hue(ht, s_new, v_new)
-        out[group] = np.clip((px * (1 - strength) + new * strength) * 255,
-                             0, 255)
+        weight = np.full(len(px), strength, np.float32)
+        if alpha is not None:
+            weight = weight * alpha[group]
+        out[group] = np.clip(
+            (px * (1 - weight[:, None]) + new * weight[:, None]) * 255,
+            0, 255)
     return out
 
 
@@ -523,8 +565,11 @@ def apply_face_swap(image: Image.Image, faces: list[Rect],
     for panel in panels:
         panel_mask[panel.y0:panel.y1, panel.x0:panel.x1] = True
     hair_mask = detect_hair(a, editable, faces, panel_mask) & ~eye_mask
-    out = _apply_normalized(a, hair_mask, faces,
-                            parse_color(hair_color), hair_strength)
+    hair_alpha = _feather_alpha(hair_mask, faces, protect)
+    hair_apply = hair_mask | ((hair_alpha > 0.02) & editable)
+    out = _apply_normalized(a, hair_apply, faces,
+                            parse_color(hair_color), hair_strength,
+                            alpha=hair_alpha, stats_mask=hair_mask)
     out = _apply_normalized(out, eye_mask, faces,
                             parse_color(eye_color), eye_strength,
                             rank_weight=1.0)
