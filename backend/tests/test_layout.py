@@ -643,3 +643,55 @@ def test_breakout_without_rembg_degrades_to_normal_panel(monkeypatch):
             output_path,
         )
         assert output_path.exists()
+
+
+def _long_dialogue_panels():
+    return [
+        {"dialogue": [{"text": "あ" * 70, "speaker": "春樹"}]},
+        {"dialogue": [{"text": "うん", "speaker": "蒼音"}]},
+        {"dialogue": [{"text": "そうだね", "speaker": "春樹"}]},
+        {"dialogue": []},
+        {"dialogue": [{"text": "ありがとう", "speaker": "蒼音"}]},
+    ]
+
+
+def test_layout_proposals_returns_three_with_metrics():
+    from backend.app.layout import layout_proposals
+    proposals = layout_proposals(_long_dialogue_panels())
+    assert [p["id"] for p in proposals] == ["A", "B", "C"]
+    for proposal in proposals:
+        assert len(proposal["frames"]) == 5
+        metrics = proposal["metrics"]
+        assert 0 <= metrics["max_occupancy"] <= 1
+        assert metrics["reading_order_score"] == 100.0
+        assert metrics["face_cover"] == "unknown"
+
+
+def test_layout_proposal_b_gives_long_dialogue_full_width():
+    from backend.app.layout import frames_for_proposal, layout_proposals
+    panels = _long_dialogue_panels()
+    frames_b = frames_for_proposal(panels, "", "B")
+    frames_a = frames_for_proposal(panels, "", "A")
+    assert frames_b[0].width > frames_a[0].width
+    assert frames_b[0].width >= 1100  # 全幅1段
+    proposals = {p["id"]: p for p in layout_proposals(panels)}
+    assert proposals["B"]["recommended"] is True
+    assert (proposals["B"]["metrics"]["max_occupancy"]
+            < proposals["A"]["metrics"]["max_occupancy"])
+
+
+def test_layout_proposal_recommended_a_without_long_dialogue():
+    from backend.app.layout import recommended_proposal
+    panels = [{"dialogue": [{"text": "やあ"}]} for _ in range(5)]
+    assert recommended_proposal(panels) == "A"
+
+
+def test_layout_proposal_c_maximizes_featured_panel():
+    from backend.app.layout import frames_for_proposal
+    panels = _long_dialogue_panels()
+    panels[4]["size"] = "large"
+    frames_c = frames_for_proposal(panels, "", "C")
+    frames_a = frames_for_proposal(panels, "", "A")
+    area_c = frames_c[4].width * frames_c[4].height
+    area_a = frames_a[4].width * frames_a[4].height
+    assert area_c >= area_a
