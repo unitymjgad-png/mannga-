@@ -162,3 +162,40 @@ def test_stripe_collapse_detected_and_normal_not_flagged():
         d3.rectangle([40, y, 500, y + 14], fill=(30, 30, 30))
     d3.ellipse([180, 60, 320, 240], fill=(245, 245, 245))
     assert audit_stripe_collapse(img3) == []
+
+
+def test_audit_oversized_face_solo_wide_shot():
+    from backend.app.lettering import audit_oversized_face
+    # 実機wide_shot単独の巨大髪寄り（顔 高さ65%・幅37%）を落とす
+    giant = [(256, 110, 635, 484)]
+    warnings = audit_oversized_face(giant, 1, 1024, 576, "wide_shot")
+    assert [w["code"] for w in warnings] == ["oversized_face"]
+    # 正常なバストアップ（高さ33%・幅27%）は通す
+    normal = [(235, 213, 512, 403)]
+    assert audit_oversized_face(normal, 1, 1024, 576, "wide_shot") == []
+    # 2人コマの寄りは対象外
+    assert audit_oversized_face(giant, 2, 1024, 576, "wide_shot") == []
+    # close_up_eyesはバストアップまで許容し、目だけの巨大寄りを落とす
+    bust = [(205, 155, 666, 564)]
+    assert audit_oversized_face(bust, 1, 1024, 576, "close_up_eyes") == []
+    eye_only = [(100, 20, 900, 560)]
+    warnings = audit_oversized_face(eye_only, 1, 1024, 576, "close_up_eyes")
+    assert [w["code"] for w in warnings] == ["oversized_face"]
+
+
+def test_audit_hair_mass_dark_dominant_small_face():
+    from PIL import Image, ImageDraw
+    from backend.app.lettering import audit_hair_mass
+    # 暗部64%・顔面積7%の髪塊コマ（実機校正値）
+    image = Image.new("RGB", (1024, 576), (30, 30, 30))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 400, 1024, 576], fill=(220, 220, 220))
+    small_face = [(41, 23, 266, 202)]
+    warnings = audit_hair_mass(image, small_face, 1024, 576, "over_shoulder")
+    assert [w["code"] for w in warnings] == ["hair_mass"]
+    # 暗部が多くても顔が大きければ巨大寄り監査側の担当で、ここでは通す
+    big_face = [(100, 50, 700, 500)]
+    assert audit_hair_mass(image, big_face, 1024, 576, "over_shoulder") == []
+    # 明るい通常コマは通す
+    bright = Image.new("RGB", (1024, 576), (210, 210, 210))
+    assert audit_hair_mass(bright, small_face, 1024, 576, "over_shoulder") == []
