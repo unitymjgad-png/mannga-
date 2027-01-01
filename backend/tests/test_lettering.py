@@ -137,3 +137,28 @@ def test_wavy_collapse_detected_and_normal_not_flagged():
     d.ellipse([100, 100, 180, 210], fill=(245, 245, 245))
     d.rectangle([340, 60, 480, 260], fill=(180, 180, 180))
     assert audit_wavy_collapse(img2) == []
+
+
+def test_stripe_collapse_detected_and_normal_not_flagged():
+    """横縞崩壊を検出し、通常コマ・流れる髪は誤検出しない。"""
+    from PIL import Image, ImageDraw
+    from backend.app.lettering import audit_stripe_collapse
+    # fine horizontal stripes over the whole panel
+    img = Image.new("RGB", (512, 288), (240, 240, 240))
+    d = ImageDraw.Draw(img)
+    for y in range(0, 288, 6):
+        d.rectangle([0, y, 512, y + 2], fill=(20, 20, 20))
+    assert audit_stripe_collapse(img)
+    # normal panel
+    img2 = Image.new("RGB", (512, 288), (230, 230, 230))
+    d2 = ImageDraw.Draw(img2)
+    d2.ellipse([60, 40, 220, 240], fill=(40, 40, 40))
+    d2.ellipse([100, 100, 180, 210], fill=(245, 245, 245))
+    assert audit_stripe_collapse(img2) == []
+    # flowing horizontal hair bands (wide panel) must not be flagged
+    img3 = Image.new("RGB", (512, 288), (220, 220, 220))
+    d3 = ImageDraw.Draw(img3)
+    for y in range(30, 260, 26):
+        d3.rectangle([40, y, 500, y + 14], fill=(30, 30, 30))
+    d3.ellipse([180, 60, 320, 240], fill=(245, 245, 245))
+    assert audit_stripe_collapse(img3) == []
