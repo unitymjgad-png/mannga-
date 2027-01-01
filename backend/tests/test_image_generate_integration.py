@@ -864,3 +864,14 @@ def test_parse_lora_paths_and_panel_weights():
     scenery = image_generate.panel_adapter_weights(
         {"characters": []}, adapters, 0.6)
     assert scenery == {"lora_0": 0.0, "lora_1": 0.0}
+
+
+def test_hair_swap_penalty_both_dark():
+    from PIL import Image
+    from backend.app.image_generate import hair_swap_penalty
+    dark = Image.new("RGB", (400, 300), (30, 30, 30))
+    boxes = [(40, 80, 140, 180), (240, 80, 340, 180)]
+    prompt = "white long hair, black medium hair"
+    assert hair_swap_penalty(dark, boxes, prompt) >= 35
+    light = Image.new("RGB", (400, 300), (240, 240, 240))
+    assert hair_swap_penalty(light, boxes, prompt) >= 35
