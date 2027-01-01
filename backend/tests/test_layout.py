@@ -610,3 +610,36 @@ def test_fit_centering_keeps_face_and_hair():
     assert offset_y + visible >= 0.25
     # 顔なしは従来の既定中心
     assert _fit_centering(source, 630, 310, []) == (0.5, 0.35)
+
+
+def test_breakout_without_rembg_degrades_to_normal_panel(monkeypatch):
+    """rembgが無い環境でもページ合成が失敗せず通常コマで描く。
+
+    実機で生成28分の後にレイアウトがrembg不足で失敗し、
+    ジョブ全体が failed になった。
+    """
+    monkeypatch.setattr(layout, "detect_face_boxes", lambda image: [])
+    monkeypatch.setattr(layout, "_load_background_removal",
+                        lambda: (None, None))
+    scenario = {
+        "title": "",
+        "pages": [{
+            "panels": [
+                {"size": "normal",
+                 "effect": "breakout" if index == 0 else "none",
+                 "dialogue": [], "sfx": ""}
+                for index in range(5)
+            ],
+        }],
+    }
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        panel_path = root / "panel.png"
+        output_path = root / "page.png"
+        Image.new("RGB", (512, 512), "#ff0000").save(panel_path)
+        render_generated_page(
+            scenario, "",
+            [{"panel_no": 1, "image_path": str(panel_path)}],
+            output_path,
+        )
+        assert output_path.exists()
