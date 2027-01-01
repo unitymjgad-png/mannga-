@@ -280,3 +280,28 @@ def test_giant_dark_hair_filling_corners_still_recolored():
         assert out[y, x][0] - out[y, x][2] > 20, (y, x, out[y, x])
     assert result.metrics["outside_unchanged_ratio"] == 1.0
     assert result.metrics["protected_changed_px"] == 0
+
+
+def test_hair_zone_is_elliptical_not_rectangular():
+    face = face_swap.Rect(100, 100, 300, 400)
+    zone = face_swap._hair_zone((500, 400), [face])
+    # 頭頂中央は入る、上両角は入らない（矩形ゾーンでは入っていた）
+    assert zone[130, 200]
+    assert not zone[105, 105] and not zone[105, 295]
+    # 下部の中央（顔・服）は入らず、側帯の髪は入る
+    assert not zone[370, 200]
+    assert zone[370, 108] and zone[370, 292]
+    # 水平な直線切りにならない: 中央と端でゾーン下端の高さが違う
+    col_center = np.nonzero(zone[:, 200])[0].max()
+    col_edge = np.nonzero(zone[:, 130])[0].max()
+    assert col_center != col_edge
+
+
+def test_feather_alpha_softens_mask_edge():
+    mask = np.zeros((200, 200), bool)
+    mask[50:150, 50:150] = True
+    face = face_swap.Rect(40, 40, 160, 160)
+    alpha = face_swap._feather_alpha(mask, [face])
+    assert alpha[100, 100] == 1.0          # 内側は全面変換
+    assert 0 < alpha[100, 149] < 1.0       # 縁は中間
+    assert alpha[100, 170] == 0            # 遠くは無変換
