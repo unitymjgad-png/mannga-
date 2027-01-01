@@ -610,7 +610,10 @@ def translate_work_for_images(
 def _character_count_phrase(panel: dict, fixed_blocks=None) -> str:
     count = len([c for c in (panel.get("characters") or []) if str(c).strip()])
     if count == 1:
-        return "solo"
+        # 単独コマは性別タグを人数句にも入れて前方で固定する。
+        tags = [b.split(",")[0].strip() for b in (fixed_blocks or [])]
+        gender = next((t for t in tags if t in ("1boy", "1girl")), "")
+        return "solo, {}".format(gender) if gender else "solo"
     if count == 2:
         # Illustrious系は "1boy and 1girl, couple" 形式が人数を守りやすい。
         tags = [b.split(",")[0].strip() for b in (fixed_blocks or [])]
@@ -965,6 +968,7 @@ CANDIDATE_AUDIT_PENALTIES = {
     "ghost_double": 45,
     "tiny_face": 40,
     "wavy_collapse": 50,
+    "stripe_collapse": 50,
 }
 
 
@@ -1180,6 +1184,8 @@ def score_candidate_image(image, expected_count: int = 0,
             for warning in lettering.audit_split_screen(image.convert("RGB")):
                 warnings.append(warning)
             for warning in lettering.audit_wavy_collapse(image.convert("RGB")):
+                warnings.append(warning)
+            for warning in lettering.audit_stripe_collapse(image.convert("RGB")):
                 warnings.append(warning)
         except Exception:
             pass
