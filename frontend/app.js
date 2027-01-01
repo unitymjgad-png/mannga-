@@ -19,6 +19,9 @@ const generateReferencesButton = document.querySelector("#generate-references");
 const status = document.querySelector("#status");
 const scenario = document.querySelector("#scenario");
 const layoutButton = document.querySelector("#layout-button");
+const layoutProposalSelect = document.querySelector("#layout-proposal");
+const layoutProposalsButton = document.querySelector("#layout-proposals-button");
+const layoutProposalsBox = document.querySelector("#layout-proposals");
 const downloadButton = document.querySelector("#download-button");
 const imageButton = document.querySelector("#image-button");
 const rewriteDialogueButton = document.querySelector("#rewrite-dialogue-button");
@@ -1278,7 +1281,7 @@ saveScenarioButton.addEventListener("click", async () => {
       const layoutResponse = await fetch(`${API}/api/works/${currentWorkId}/layout`, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({template_id: templateSelect.value, page_no: currentPageNo}),
+        body: JSON.stringify({template_id: templateSelect.value, page_no: currentPageNo, proposal: layoutProposalSelect.value}),
       });
       if (!layoutResponse.ok) {
         throw new Error(`シナリオは保存済みですが、ページ再合成に失敗しました: ${await layoutResponse.text()}`);
@@ -1289,6 +1292,46 @@ saveScenarioButton.addEventListener("click", async () => {
     status.textContent = error.message;
   } finally {
     saveScenarioButton.disabled = false;
+  }
+});
+
+
+layoutProposalsButton.addEventListener("click", async () => {
+  if (!currentWorkId) return;
+  layoutProposalsButton.disabled = true;
+  try {
+    const response = await fetch(`${API}/api/works/${currentWorkId}/layout/proposals`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({template_id: templateSelect.value, page_no: currentPageNo}),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    layoutProposalsBox.innerHTML = "";
+    for (const proposal of result.proposals) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "layout-proposal-card";
+      const rects = proposal.frames.map((f) =>
+        `<rect x="${f.x / 10}" y="${f.y / 10}" width="${f.width / 10}" height="${f.height / 10}"></rect>`).join("");
+      const m = proposal.metrics;
+      card.innerHTML = `<svg viewBox="0 0 120 160" aria-hidden="true">${rects}</svg>
+        <strong>${proposal.id} ${proposal.label}${proposal.recommended ? "（推奨）" : ""}</strong>
+        <span>吹き出し占有率 最大${Math.round(m.max_occupancy * 100)}% / 最小フォント ${m.min_font_size ?? "-"}px</span>
+        <span>読み順 ${m.reading_order_score} / 顔被り 不明（生成前）</span>`;
+      card.addEventListener("click", () => {
+        layoutProposalSelect.value = proposal.id;
+        for (const el of layoutProposalsBox.children) el.classList.remove("selected");
+        card.classList.add("selected");
+        status.textContent = `コマ割り案 ${proposal.id}（${proposal.label}）を選択しました。再合成で反映されます`;
+      });
+      layoutProposalsBox.appendChild(card);
+    }
+    layoutProposalsBox.hidden = false;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    layoutProposalsButton.disabled = false;
   }
 });
 
@@ -1305,7 +1348,7 @@ layoutButton.addEventListener("click", async () => {
     const response = await fetch(`${API}/api/works/${currentWorkId}/layout`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({template_id: templateSelect.value, page_no: currentPageNo}),
+      body: JSON.stringify({template_id: templateSelect.value, page_no: currentPageNo, proposal: layoutProposalSelect.value}),
     });
     if (!response.ok) throw new Error(await response.text());
     const result = await response.json();
