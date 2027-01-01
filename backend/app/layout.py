@@ -320,12 +320,12 @@ def _open_panel_image(path: Path) -> Image.Image:
 
 
 def _load_background_removal():
+    """rembgが無い環境では (None, None)。はみ出し演出だけ落として
+    通常コマで描く（生成済みコマを丸ごと失敗にしない）。"""
     try:
         from rembg import new_session, remove
-    except ImportError as error:
-        raise RuntimeError(
-            "はみ出し演出にはrembgが必要です。backend/requirements.txtを再インストールしてください。"
-        ) from error
+    except ImportError:
+        return None, None
     return remove, new_session(model_name="u2net")
 
 
@@ -601,7 +601,7 @@ def render_generated_page(
         for index, panel in enumerate(panels):
             frame = frames[index]
             panel_image = images_by_number.get(index + 1)
-            if panel_image and _is_breakout(panel):
+            if panel_image and _is_breakout(panel) and remove is not None:
                 cutout = _remove_background(panel_image, remove, session)
                 # はみ出し用切り抜きは人物全体を残すため contain のまま
                 target = ImageOps.contain(
@@ -639,7 +639,11 @@ def render_generated_page(
                 )
                 face_boxes = []
             else:
-                face_boxes = _paint_base_panel(image, draw, frame, panel, panel_image)
+                base_panel = panel
+                if _is_breakout(panel) and remove is None:
+                    base_panel = {**panel, "effect": "none"}
+                face_boxes = _paint_base_panel(
+                    image, draw, frame, base_panel, panel_image)
             dialogue_tasks.append((panel, frame, face_boxes))
 
         for overlay, position, has_alpha, target_size in overlays:
