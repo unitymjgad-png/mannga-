@@ -305,3 +305,24 @@ def test_feather_alpha_softens_mask_edge():
     assert alpha[100, 100] == 1.0          # 内側は全面変換
     assert 0 < alpha[100, 149] < 1.0       # 縁は中間
     assert alpha[100, 170] == 0            # 遠くは無変換
+
+
+def test_smooth_bright_background_halo_not_recolored():
+    """線画の少ない大きな灰色背景（ハロー）は明るい髪にしない。"""
+    img = Image.new("RGB", (600, 500), (190, 190, 190))
+    d = ImageDraw.Draw(img)
+    d.rectangle([15, 15, 585, 485], outline=(0, 0, 0), width=4)
+    # bright hair with dark strands, enclosed by lineart
+    d.ellipse([210, 90, 390, 330], fill=(235, 235, 235),
+              outline=(0, 0, 0), width=3)
+    for x in range(225, 385, 12):
+        d.line([x, 100, x - 8, 300], fill=(30, 30, 30), width=3)
+    d.ellipse([245, 170, 355, 320], fill=(245, 245, 245))
+    faces = [face_swap.Rect(120, 30, 480, 430)]
+    result = face_swap.apply_face_swap(img, faces, "#f2a7c3", "#1e9e6a")
+    out = np.asarray(result.image).astype(int)
+    # background above the head stays neutral gray (no pink halo)
+    px = out[60, 300]
+    assert abs(int(px[0]) - int(px[2])) <= 10, px
+    assert result.metrics["outside_unchanged_ratio"] == 1.0
+    assert result.metrics["protected_changed_px"] == 0
