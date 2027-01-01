@@ -122,3 +122,18 @@ def test_split_screen_audit_caps_score_and_regenerates():
     assert merged["failed_panels"] == [4]
     assert merged["scores"]["顔の一貫性"] == 59
     assert any(a["action"] == "regenerate_panels" for a in merged["repair_actions"])
+
+
+def test_evaluate_prompt_example_has_no_cap_keywords():
+    """形式例の理由に上限キーワードを入れない。
+
+    例に「髪型にばらつき」（顔69上限）があるとVLMが写し、
+    実品質と無関係に顔69へ張り付く疑いがあった。
+    """
+    import inspect
+    from backend.app import evaluate
+    source = inspect.getsource(evaluate.evaluate_page)
+    example = source.split("形式例")[1]
+    for keywords, _cap in evaluate.REASON_CAPS["顔の一貫性"]:
+        for word in keywords:
+            assert word not in example
