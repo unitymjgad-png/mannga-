@@ -217,6 +217,8 @@ GEOMETRY_SCORE_CAPS = {
     "tiny_face": 69,
     "wavy_collapse": 59,
     "stripe_collapse": 59,
+    "hair_swap": 69,
+    "hair_tone": 69,
 }
 
 
