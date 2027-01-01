@@ -260,3 +260,23 @@ def test_overlapping_giant_rect_no_double_conversion():
     # 通常顔の中心付近は通常顔側、巨大顔の中心付近は巨大顔側
     assert groups[1][200, 450]
     assert groups[0][200, 300]
+
+
+def test_giant_dark_hair_filling_corners_still_recolored():
+    """巨大寄りの暗髪が頭矩形の上両角を埋めても背景と誤判定しない。"""
+    img = Image.new("RGB", (600, 500), (225, 225, 225))
+    d = ImageDraw.Draw(img)
+    d.rectangle([15, 15, 585, 485], outline=(0, 0, 0), width=4)
+    # giant dark hair mass: fills top corners ~60%, face cut out below
+    d.rectangle([185, 60, 415, 330], fill=(25, 25, 25))
+    d.ellipse([230, 170, 370, 340], fill=(245, 245, 245))
+    d.ellipse([258, 230, 288, 262], fill=(20, 20, 20))
+    d.ellipse([315, 230, 345, 262], fill=(20, 20, 20))
+    faces = [face_swap.Rect(180, 55, 420, 475)]
+    result = face_swap.apply_face_swap(img, faces, "#f2a7c3", "#1e9e6a")
+    out = np.asarray(result.image).astype(int)
+    # hair top and corner area became pinkish
+    for y, x in ((85, 300), (95, 235), (95, 365)):
+        assert out[y, x][0] - out[y, x][2] > 20, (y, x, out[y, x])
+    assert result.metrics["outside_unchanged_ratio"] == 1.0
+    assert result.metrics["protected_changed_px"] == 0
