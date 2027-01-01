@@ -122,6 +122,8 @@ class Panel(BaseModel):
 
 class Page(BaseModel):
     panels: List[Panel] = Field(min_items=1, max_items=7)
+    # 選択済みレイアウト案（A標準/Bセリフ優先/C見せ場優先）。空は推奨案。
+    layout_proposal: str = ""
 
 
 class Scenario(BaseModel):
