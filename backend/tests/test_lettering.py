@@ -199,3 +199,13 @@ def test_audit_hair_mass_dark_dominant_small_face():
     # 明るい通常コマは通す
     bright = Image.new("RGB", (1024, 576), (210, 210, 210))
     assert audit_hair_mass(bright, small_face, 1024, 576, "over_shoulder") == []
+
+
+def test_sanitize_text_removes_tofu_characters():
+    from backend.app.lettering import sanitize_text
+    # 半角カナは全角化、絵文字・記号は豆腐回避のため置換/除去
+    assert sanitize_text("ﾀｯ") == "タッ"
+    assert "♡" not in sanitize_text("好き♡")
+    assert sanitize_text("待って…") == "待って…"
+    assert sanitize_text("蒼音？") == "蒼音？"
+    assert "\U0001f600" not in sanitize_text("\U0001f600")
