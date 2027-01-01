@@ -151,7 +151,9 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
         audit_extreme_closeup,
         audit_face_cropped,
         audit_ghost_double,
+        audit_hair_mass,
         audit_no_face,
+        audit_oversized_face,
         audit_tiny_face,
         audit_split_faces,
         audit_split_screen,
@@ -202,6 +204,12 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
             for warning in audit_tiny_face(
                     boxes, expected_count, width, height, composition):
                 audits.append({"panel_no": panel_no, **warning})
+            for warning in audit_oversized_face(
+                    boxes, expected_count, width, height, composition):
+                audits.append({"panel_no": panel_no, **warning})
+            for warning in audit_hair_mass(
+                    rgb, boxes, width, height, composition):
+                audits.append({"panel_no": panel_no, **warning})
     return audits
 
 
@@ -219,6 +227,8 @@ GEOMETRY_SCORE_CAPS = {
     "stripe_collapse": 59,
     "hair_swap": 69,
     "hair_tone": 69,
+    "oversized_face": 69,
+    "hair_mass": 69,
 }
 
 
@@ -307,7 +317,7 @@ def evaluate_page(
         '{"顔の一貫性":75,"手・体の崩れ":80,"吹き出しの被り":90,"読み順":95,"話のつながり":70,'
         '"reasons":{"顔の一貫性":"問題なし","手・体の崩れ":"問題なし","吹き出しの被り":"問題なし",'
         '"読み順":"問題なし","話のつながり":"問題なし"},'
-        '"detail":"日本語の理由","failed_panels":[1]}'
+        '"detail":"全コマの人物と吹き出しを確認した","failed_panels":[]}'
     )
     if scenario:
         prompt += "\n制作シナリオ: " + json.dumps(scenario, ensure_ascii=False)
