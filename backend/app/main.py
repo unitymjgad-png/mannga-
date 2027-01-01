@@ -37,8 +37,11 @@ from .scenario import (
 )
 from .dialogue import rewrite_dialogue
 from .layout import (
+    PROPOSAL_LABELS,
     TEMPLATES,
     choose_template,
+    layout_proposals,
+    recommended_proposal,
     render_generated_page,
     render_placeholder_page,
 )
@@ -997,6 +1000,26 @@ def layout_templates():
     }
 
 
+@app.post("/api/works/{work_id}/layout/proposals")
+def create_layout_proposals(work_id: str, request: LayoutRequest):
+    """生成前にレイアウト3案（標準/セリフ優先/見せ場優先）を提示する。"""
+    work = database.get_work(work_id)
+    if not work or not work.get("scenario_json"):
+        raise HTTPException(status_code=404, detail="Work or scenario not found")
+    pages = work["scenario_json"].get("pages", [])
+    page_index = max(0, request.page_no - 1)
+    if page_index >= len(pages):
+        raise HTTPException(status_code=404, detail="Page not found")
+    panels = pages[page_index].get("panels", [])
+    template_id = choose_template(len(panels), request.template_id)
+    return {
+        "template_id": template_id,
+        "recommended": recommended_proposal(panels),
+        "selected": pages[page_index].get("layout_proposal", ""),
+        "proposals": layout_proposals(panels, template_id),
+    }
+
+
 @app.post("/api/works/{work_id}/layout")
 def create_layout(work_id: str, request: LayoutRequest):
     work = database.get_work(work_id)
@@ -1012,6 +1035,16 @@ def create_layout(work_id: str, request: LayoutRequest):
     page_scenario = {"title": scenario["title"], "pages": [pages[page_index]]}
     panels = pages[page_index].get("panels", [])
     template_id = choose_template(len(panels), request.template_id)
+    # 案の確定: リクエスト指定 > 保存済み選択 > 推奨案。選択は作品に保存し
+    # 再レイアウト・生成時のコマ枠（縦横比）でも同じ案を使う。
+    proposal = request.proposal
+    if proposal not in PROPOSAL_LABELS:
+        proposal = pages[page_index].get("layout_proposal", "")
+    if proposal not in PROPOSAL_LABELS:
+        proposal = recommended_proposal(panels)
+    if pages[page_index].get("layout_proposal") != proposal:
+        pages[page_index]["layout_proposal"] = proposal
+        database.update_work_scenario(work_id, scenario)
     image_path = OUTPUT_DIR / "{}-page-{}.png".format(work_id, request.page_no)
     panel_images = list(database.list_panels(work_id))
     if page_index > 0:
@@ -1029,16 +1062,19 @@ def create_layout(work_id: str, request: LayoutRequest):
             if offset < panel["panel_no"] <= offset + page_panel_count
         ]
     if panel_images:
-        render_generated_page(page_scenario, template_id, panel_images, image_path)
+        render_generated_page(
+            page_scenario, template_id, panel_images, image_path,
+            proposal=proposal)
     else:
-        render_placeholder_page(page_scenario, template_id, image_path)
+        render_placeholder_page(
+            page_scenario, template_id, image_path, proposal=proposal)
     page = database.save_page(
         work_id,
         request.page_no,
         template_id,
         str(image_path),
     )
-    return {"template_id": template_id, "page": page}
+    return {"template_id": template_id, "proposal": proposal, "page": page}
 
 
 @app.get("/api/works/{work_id}/pages/{page_no}/image")
