@@ -54,7 +54,7 @@ def test_panel_prompt_blocks_include_style_and_references():
     assert blocks["reference_images"] == ["refs/hero.png"]
     assert blocks["negative_blocks"][0] == "long hair, hat"
     # 黒髪キャラ単独コマでは反対明度（明るい髪）もネガティブに入る。
-    assert "white hair" in blocks["negative_blocks"][-1]
+    assert any("white hair" in n for n in blocks["negative_blocks"])
 
 
 def test_seed_is_deterministic_and_variant_dependent():
@@ -233,3 +233,24 @@ def test_panel_cast_ascii_name_needs_word_boundary():
              "action": "駆け寄る", "expression": "明るい",
              "composition": "close_up_eyes", "dialogue": []}
     assert [b["name"] for b in panel_cast(panel, bible)] == ["蒼音"]
+
+
+def test_gender_tag_from_gender_words_and_solo_negative():
+    """服装でなく性別語からも1boy/1girlを付け、単独コマは逆性別を止める。"""
+    from backend.app.consistency import build_story_bible, panel_prompt_blocks
+    scenario = {"character_designs": [
+        {"name": "春樹", "name_en": "Haruki",
+         "design": "A young man with black medium hair, sweater",
+         "must_keep": "black medium hair, sweater"},
+        {"name": "蒼音", "name_en": "Aoi",
+         "design": "A young woman with white long hair, sweater",
+         "must_keep": "white long hair, sweater"},
+    ]}
+    bible = build_story_bible(scenario)
+    blocks = {b["name"]: b["prompt_block"] for b in bible["characters"]}
+    assert blocks["春樹"].startswith("1boy"), blocks
+    assert blocks["蒼音"].startswith("1girl"), blocks
+    solo = panel_prompt_blocks({"characters": ["春樹"]}, bible)
+    assert any("1girl" in n for n in solo["negative_blocks"])
+    both = panel_prompt_blocks({"characters": ["春樹", "蒼音"]}, bible)
+    assert not any("masculine" in n for n in both["negative_blocks"])
