@@ -208,7 +208,9 @@ def test_breakout_layer_overflows_panel_without_frame(monkeypatch):
             output_path,
         )
         with Image.open(output_path) as image:
-            assert image.getpixel((700, 30)) == (255, 0, 0)
+            # はみ出しは残るが上方向は上限48pxまで（上のコマを覆いすぎない）
+            assert image.getpixel((700, 60)) == (255, 0, 0)
+            assert image.getpixel((700, 30)) != (255, 0, 0)
 
 
 def test_bleed_layer_reaches_page_edge(monkeypatch):
