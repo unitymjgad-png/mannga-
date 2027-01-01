@@ -286,8 +286,19 @@
             <option value="dynamic-7">dynamic-7</option>
           </select>
         </div>
+        <div class="template-control">
+          <label for="layout-proposal">コマ割り案</label>
+          <select id="layout-proposal" aria-label="コマ割り案">
+            <option value="">推奨案</option>
+            <option value="A">A 標準</option>
+            <option value="B">B セリフ優先</option>
+            <option value="C">C 見せ場優先</option>
+          </select>
+        </div>
+        <button id="layout-proposals-button" class="button ghost" type="button">3案を見る</button>
         <button id="layout-button" class="button ghost" type="button" disabled>再合成</button>
       </div>
+      <div id="layout-proposals" class="layout-proposals" hidden></div>
       <div class="canvas-area">
         <div class="canvas-stage">
           <div class="empty-canvas" id="empty-canvas">
