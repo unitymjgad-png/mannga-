@@ -194,11 +194,19 @@ def _bubble_box_size(
             serif=bubble in {"thought", "whisper", "monologue"},
         )
         cell = font_size + 8
-        max_rows = max(1, (available_height - padding * 2) // (cell + tracking))
+        # 楕円吹き出しは内接矩形が約71%しかない。文字の四隅が楕円の
+        # 外へはみ出さないよう、箱を文字量より広く取る（実機の長文で
+        # 列の端が切れた）。四角いモノローグ枠は対象外。
+        ellipse = bubble in {"normal", "thought", "whisper"}
+        height_ratio = 0.82 if ellipse else 1.0
+        max_rows = max(1, int((available_height * height_ratio - padding * 2)
+                              // (cell + tracking)))
         columns = _vertical_columns(text, max_rows)
-        width = max(font_size + padding * 2, len(columns) * (cell + 4) + padding * 2)
+        text_width = len(columns) * (cell + 4)
+        width = max(font_size + padding * 2,
+                    int(text_width / (0.80 if ellipse else 1.0)) + padding * 2)
         height = max(len(column) for column in columns) * (cell + tracking)
-        height += padding * 2
+        height = int(height / height_ratio) + padding * 2
         if width <= max_width and height <= available_height:
             return width, height, font_size, font, tracking
 
