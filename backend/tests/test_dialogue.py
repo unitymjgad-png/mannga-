@@ -193,3 +193,72 @@ def test_rewrite_splits_long_dialogue_and_still_unloads_model(monkeypatch):
     assert len(texts) == 2
     assert "".join(texts) == "これは長すぎるセリフのための検証文字列です"
     assert requests[-1]["keep_alive"] == 0
+
+
+def _run_rewrite(monkeypatch, content, scenario=None):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"response": content}
+
+    def fake_post(url, json, timeout):
+        return Response()
+
+    monkeypatch.setattr(dialogue.requests, "post", fake_post)
+    monkeypatch.setattr(dialogue, "detect_face_boxes", lambda image: [])
+    with TemporaryDirectory() as directory:
+        image_path = Path(directory) / "panel.png"
+        Image.new("RGB", (128, 128), "white").save(image_path)
+        return rewrite_dialogue(
+            scenario or _scenario(),
+            [{"panel_no": 1, "image_path": str(image_path)}],
+            "http://localhost:11434",
+            "qwen2.5vl:7b",
+        )
+
+
+def test_rewrite_salvages_unknown_bubble_and_empty_items(monkeypatch):
+    # 実機の失敗型: 未知のbubble値や空textが混ざっても全体を落とさない
+    content = (
+        '{"dialogue":[{"speaker":"主人公","text":"あった！","bubble":"speech"},'
+        '{"speaker":"主人公","text":"","bubble":"normal"},'
+        '{"text":"見つけた","bubble":"thought"}]}'
+    )
+    scenario, rewritten, skipped = _run_rewrite(monkeypatch, content)
+    assert rewritten == [1]
+    assert skipped == []
+    dialogue_items = scenario["pages"][0]["panels"][0]["dialogue"]
+    assert [d["text"] for d in dialogue_items] == ["あった！", "見つけた"]
+    assert dialogue_items[0]["bubble"] == "normal"
+
+
+def test_rewrite_salvages_bare_list_response(monkeypatch):
+    content = '[{"speaker":"主人公","text":"あった！","bubble":"normal"}]'
+    scenario, rewritten, _ = _run_rewrite(monkeypatch, content)
+    assert rewritten == [1]
+    assert scenario["pages"][0]["panels"][0]["dialogue"][0]["text"] == "あった！"
+
+
+def test_rewrite_broken_json_keeps_draft_and_skips(monkeypatch):
+    # JSON自体が壊れていても例外にせず仮セリフを残してskippedに記録する
+    scenario, rewritten, skipped = _run_rewrite(monkeypatch, "これはJSONではない")
+    assert rewritten == []
+    assert skipped == [1]
+    dialogue_items = scenario["pages"][0]["panels"][0]["dialogue"]
+    assert dialogue_items
+    assert "手紙" in dialogue_items[0]["text"]
+
+
+def test_rewrite_missing_image_keeps_draft_and_skips(monkeypatch):
+    monkeypatch.setattr(
+        dialogue.requests, "post",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not call")),
+    )
+    scenario, rewritten, skipped = rewrite_dialogue(
+        _scenario(), [], "http://localhost:11434", "qwen2.5vl:7b",
+    )
+    assert rewritten == []
+    assert skipped == [1]
+    assert scenario["pages"][0]["panels"][0]["dialogue"]
