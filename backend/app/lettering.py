@@ -1,4 +1,5 @@
 import math
+import unicodedata
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
@@ -18,6 +19,34 @@ NORMAL_VERTICAL_FORMS = {
     "）": "︶",
 }
 ROTATED_VERTICAL_CHARACTERS = {"ー", "〜", "～"}
+
+# 吹き出しフォント（ヒラギノ等）に無い字は豆腐（□）になる。
+# 絵文字・記号・異体字セレクタ等を落とし、半角カナは全角へ寄せる。
+_SAFE_PUNCTUATION = set("、。！？…‥「」『』（）〔〕【】〜～・：；，．,.!?'-—―")
+
+
+def sanitize_text(text: str) -> str:
+    # NFKCは「…」を「...」に変えてしまうため、その2字だけ変換を避ける
+    normalized = "".join(
+        character if character in "…‥？！"
+        else unicodedata.normalize("NFKC", character)
+        for character in str(text or "")
+    )
+    result = []
+    for character in normalized:
+        code = ord(character)
+        if (
+            0x20 <= code <= 0x7E  # ASCII
+            or 0x3040 <= code <= 0x30FF  # ひらがな・カタカナ
+            or 0x3400 <= code <= 0x9FFF  # 漢字
+            or character in _SAFE_PUNCTUATION
+        ):
+            result.append(character)
+        elif unicodedata.category(character).startswith("S"):
+            # ハート等の記号は中点に置換して間だけ残す
+            result.append("・")
+        # 制御文字・結合文字・絵文字修飾等は落とす
+    return "".join(result).strip()
 
 
 def load_font(
@@ -393,7 +422,7 @@ def draw_dialogue(
     )
 
     for dialogue_index, item in enumerate(dialogue_items):
-        text = str(item.get("text", "")).strip()
+        text = sanitize_text(str(item.get("text", "")))
         if not text:
             continue
         bubble = item.get("bubble", "normal")
@@ -902,6 +931,7 @@ def draw_sfx(
     position: Tuple[object, object] = (None, None),
     avoid_boxes: Iterable[Tuple[int, int, int, int]] = (),
 ) -> None:
+    sfx = sanitize_text(sfx)
     if not sfx:
         return
     x, y, width, height = frame
