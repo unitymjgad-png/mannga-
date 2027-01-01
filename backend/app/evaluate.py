@@ -155,6 +155,7 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
         audit_tiny_face,
         audit_split_faces,
         audit_split_screen,
+        audit_stripe_collapse,
         audit_wavy_collapse,
         detect_face_boxes,
         face_detection_available,
@@ -176,6 +177,8 @@ def geometry_audits_for_panels(panel_entries: list) -> list:
                 for warning in audit_split_screen(rgb):
                     audits.append({"panel_no": panel_no, **warning})
                 for warning in audit_wavy_collapse(rgb):
+                    audits.append({"panel_no": panel_no, **warning})
+                for warning in audit_stripe_collapse(rgb):
                     audits.append({"panel_no": panel_no, **warning})
         except Exception:
             continue
@@ -213,6 +216,7 @@ GEOMETRY_SCORE_CAPS = {
     "face_cropped": 69,
     "tiny_face": 69,
     "wavy_collapse": 59,
+    "stripe_collapse": 59,
 }
 
 
